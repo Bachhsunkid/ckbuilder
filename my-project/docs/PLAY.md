@@ -10,9 +10,10 @@ CKB Mines is a 3×3 mines game on the CKB **testnet**. The CKB you play with is 
 
 ## 2. Open a session
 
-- Pick a **deposit** (what you bring to the table) and a **max bet** (the largest stake for one round).
-- The operator locks enough CKB to pay your best possible win at that max bet.
-- Press **Open session** and sign once in your wallet. The deposit lands in about 30–60 s.
+- Pick a **deposit** (100–2000 CKB, what you bring to the table) and a **max bet** (5 CKB by default, up to 10: the largest stake for one round).
+- The operator locks enough CKB to pay your best possible win at that max bet (125 × max bet). The setup panel shows how many tables are free.
+- Press **Open session** and sign once in your wallet. You have 15 minutes to sign; a passkey wallet like JoyID can take a while. The deposit lands in about 30–60 s.
+- If you sign too late, the page says so and nothing is sent: open the session again.
 
 ## 3. Play rounds
 
@@ -24,7 +25,7 @@ CKB Mines is a 3×3 mines game on the CKB **testnet**. The CKB you play with is 
 
 ## 4. Withdraw
 
-- Press **Withdraw** any time between rounds. Your balance comes back to your wallet in one transaction.
+- Press **Withdraw** any time between rounds. Your balance comes back to your wallet in one transaction, with no wallet popup.
 - If you stop playing, the operator closes the session for you after 15 minutes of inactivity and pays your balance.
 - If the operator stops answering, the page offers **Close alone**: it posts your latest signed state on chain and collects after the challenge window (1 hour in this playtest).
 

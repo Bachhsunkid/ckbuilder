@@ -1,6 +1,6 @@
 # Development plan: CKB Mines
 
-**Status:** draft, 2026-11-14. Replaces the week table in [SPEC](SPEC.md) section 9 as the working schedule. CKB testnet only.
+**Status:** draft, 2026-11-14; section 2 updated 2026-11-28. Replaces the week table in [SPEC](SPEC.md) section 9 as the working schedule. CKB testnet only.
 **Budget assumption:** 10 h/week, AI-assisted, continuing after the CKBuilders programme ends. **[ASSUMPTION: confirm the post-programme budget.]**
 All hours below are my estimates, not measurements.
 
@@ -15,7 +15,7 @@ All hours below are my estimates, not measurements.
 
 Out of scope at every level: mainnet and anything with real value.
 
-## 2. Where things stand (2026-11-14, end of day)
+## 2. Where things stand (2026-11-14, updated 2026-11-28)
 
 Phase 1 (paths A–D, Play, Verify, placeholder tabs) was built in one push on 2026-11-14, well ahead of the schedule in section 6. The milestones below are kept as the original plan; this section is the current truth.
 
@@ -26,12 +26,12 @@ Phase 1 (paths A–D, Play, Verify, placeholder tabs) was built in one push on 2
   - M4 `apps/web`: Play on the real chain, Verify reading the bet cell from chain, Pool / Analytics / Leaderboard placeholders.
   - Reliability: see section 2.1.
 - **Not done:**
-  - JoyID co-signing has not been tried. It needs a human with a passkey; the dev-key signer covers local testing.
-  - Public deployment (M5), video, Spark draft.
+  - JoyID with single games. JoyID with sessions passed on 2026-11-28 (below).
+  - Video, Spark draft. Public deployment (M5) is done (below).
   - Neon and DevRel review. **[Status unknown: fill in.]**
 - **Sessions (ADR 0001), done the same day:** deposit once, rounds off-chain in about 35 ms each, withdraw in one transaction, or close and collect without the operator. Lock `mines-session` deployed to testnet; it is the default Play tab, and single games moved to a "Single game" tab. Results in section 2.2. See [ADR 0001](docs/adr/0001-multi-round-sessions.md).
 - **Consequence:** Tier 2 no longer moves after the programme. Weeks 9–12 can go to JoyID, deployment, hardening (M9 items) and the wrap-up.
-- **Public playtest prep (2026-11-22):** rate limits and one live session per wallet on the API; session min stake 1 CKB; playtest settings `D_CHALLENGE=3600`, `SESSION_IDLE=900`, max bet 10 CKB. Web: phone action bar, opening progress, first-visit guide, readable errors, wallet menu, Leaderboard and Stats tabs (`/api/leaderboard`, `/api/stats`), Verify for session rounds, share preview. Deployment: Render (`Dockerfile`, `render.yaml` at the repo root) with Neon Postgres, and Vercel; steps in README "Deploy". Player guide in [docs/PLAY.md](docs/PLAY.md). Single games and Pool are hidden from the menu (`#single` still works). Deployed: web https://ckb-mines.vercel.app, API https://ckb-mines-api.onrender.com; public E2E 4/4 coop OK (16 rounds, median 1,167 ms per round). **Not done:** a JoyID run.
+- **Public playtest prep (2026-11-22):** rate limits and one live session per wallet on the API; session min stake 1 CKB; playtest settings `D_CHALLENGE=3600`, `SESSION_IDLE=900`, max bet 10 CKB. Web: phone action bar, opening progress, first-visit guide, readable errors, wallet menu, Leaderboard and Stats tabs (`/api/leaderboard`, `/api/stats`), Verify for session rounds, share preview. Deployment: Render (`Dockerfile`, `render.yaml` at the repo root) with Neon Postgres, and Vercel; steps in README "Deploy". Player guide in [docs/PLAY.md](docs/PLAY.md). Single games and Pool are hidden from the menu (`#single` still works). Deployed: web https://ckb-mines.vercel.app, API https://ckb-mines-api.onrender.com; public E2E 4/4 coop OK (16 rounds, median 1,167 ms per round). JoyID run on the public site (2026-11-28): deposit signed with a passkey, one round, coop withdraw paid 152.71 CKB, exact to the shannon (deposit `0xb0807351…4f98`, close `0xb08b935c…da6b`). The withdraw needs no wallet signature. The first attempt expired because the operator held the table for only 5 minutes while the wallet signed; sessions now get `SESSION_COMMIT_TIMEOUT` (15 min) and a refused open returns the page to setup with a clear message.
 
 ### 2.1 Reliability results
 
@@ -55,7 +55,7 @@ Measured on 2026-11-14, server with `T_PLAY=90 D_EXIT=240 D_FORFEIT=900`. Raw re
   - Server killed: the player exited alone through path C with the exact amount while the server was down. After the restart, the server recorded the same exit transaction.
 - **Web app, by hand in the browser with the dev key:** one cash-out and one solo exit with the server stopped. Both show FAIR (5/5) on Verify, which reads the bet terms and the payout from the chain.
 - **Unit and mock tests:** 63/63 pass (protocol 19, script 31, chain 9, server 4).
-- **Not covered:** JoyID and other real wallets; concurrency beyond 4 players; the default production timelocks (only short test values were run).
+- **Not covered:** real wallets with single games (JoyID was later run with sessions only, section 2); concurrency beyond 4 players; the default production timelocks (only short test values were run).
 
 ### 2.2 Session results
 
@@ -83,7 +83,7 @@ A session counts as OK when it pays out on chain, the player receives exactly th
   - **Not run:** `stale-house` (the player's browser must defend while the operator is down) and `killed` (operator stopped mid-round). Both need the server stopped by hand. The player-side code paths they exercise (`defend()` posting UPDATE, RECEIPTS and SETTLE) did run in the 19 close-alone sessions above.
 - **Web app, by hand with the dev key:** opened a 150 CKB session (one signature), lost one round and banked one (balance updated instantly, 5/5 checks in the browser), withdrew 142.71 CKB in one transaction.
 - **Unit and mock tests:** 116/116 pass (protocol 28, script 62, chain 22, server 4).
-- **Not covered:** JoyID; production `D_CHALLENGE`; more than 3 concurrent E2E players; the two drills above.
+- **Not covered (2026-11-14):** JoyID (passed later on the public site, section 2); production `D_CHALLENGE`; more than 3 concurrent E2E players; the two drills above.
 
 ## 3. Constraints that set the order
 

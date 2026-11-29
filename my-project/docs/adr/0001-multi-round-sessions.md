@@ -250,7 +250,7 @@ The full rule set was written: `packages/protocol/src/session.ts` (`checkSession
 | Transactions, state signing, cell following | `packages/chain/src/session.ts` |
 | Player SDK | `packages/chain/src/session-player.ts` (`SessionPlayer`) |
 | Operator | `apps/server/src/sessions.ts` (endpoints), `apps/server/src/session-watcher.ts` (chain defense) |
-| UI | `apps/web/app/Session.tsx`, the default Play tab; single games moved to a "Single game" tab |
+| UI | `apps/web/app/Session.tsx`, the default Play tab; single games moved to a "Single game" tab (hidden from the menu since the public launch, still at `#single`) |
 
 **Operator API.**
 - `POST /api/sessions`: terms, the operator half of the deposit, and the operator's signature on state 0.
@@ -259,7 +259,7 @@ The full rule set was written: `packages/protocol/src/session.ts` (`checkSession
 - `.../rounds/:round/reveal`: a receipt, or the seed plus the operator's signature on the loss state.
 - `.../rounds/:round/cashout`: the seed plus the operator's signature on the win state.
 - `POST /api/sessions/:id/ack`: the player's signature on the state that ended the round. A new round, or a withdrawal, waits for it.
-- `POST /api/sessions/:id/withdraw`: the player's signature on the final state. The operator countersigns and broadcasts the payout; the client builds the same transaction and sends it too, so a silent operator cannot hold it back.
+- `POST /api/sessions/:id/withdraw`: the player's signature on the final state. The operator countersigns and broadcasts the payout. The client builds the same transaction and compares hashes; if the operator's differs, it sends its own, so the operator cannot swap in another payout.
 
 **Choices made while building.**
 - **House key.** The operator signs states with its wallet key, so `houseKeyHash` equals its lock args.
@@ -270,4 +270,11 @@ The full rule set was written: `packages/protocol/src/session.ts` (`checkSession
 - **Following the cell.** Both sides follow the session cell through the transaction that spent it, instead of searching for the live cell, so a lagging indexer cannot make a closing session look paid out.
 - **Opening race.** The deposit can commit before the operator's watcher marks the session open, and the operator refuses rounds until then. The client waits until the deposit transaction is committed and the operator no longer reports `opening`.
 - **House reservations.** A reservation row for a cell the node does not report live is dropped at once, not kept. Keeping it (the single-game behaviour) leaked live cells whenever the public RPC's indexer ran ahead of its node, and sessions create new house cells often enough to make that visible.
-- **Capacity.** One house cell of `H + 61 CKB` backs one opening session. The number of sessions the operator can open at once is the number of such free cells; split the balance accordingly (`scripts/house-split.ts`).
+- **Capacity.** An opening session reserves `H + 61 CKB` of house cells: the smallest single free cell that is large enough, otherwise several free cells merged in the deposit. The number of sessions the operator can open at once is about the free house balance divided by `H + 61 CKB`; split the balance accordingly (`scripts/house-split.ts`).
+
+**Changes for the public testnet playtest (2026-11-22 to 2026-11-28).**
+- **Max bet** capped at 10 CKB (`MAX_SESSION_HOUSE_CKB=1250`), default 5 CKB in the UI, so more sessions fit in the operator balance at once (decision 3).
+- **Playtest timing:** `D_CHALLENGE=3600` (1 h) and `SESSION_IDLE=900` (15 min). The production default for `D_challenge` stays 24 h (decision 1).
+- **One live session per wallet.** Creating a new session expires the wallet's earlier one if it was never signed.
+- **Sign window.** A `committed` session that is not opened within `SESSION_COMMIT_TIMEOUT` (900 s) expires and its house cells are released. 5 minutes was too short for a passkey wallet (JoyID). A late `/open` gets 409; the client marks its record failed, since nothing can reach the chain without the operator's co-signature.
+- **Single game hidden** from the menu (decision 2).
