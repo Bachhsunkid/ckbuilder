@@ -1,4 +1,4 @@
-# Game server (apps/server) for Railway or any container host. Build from my-project/.
+# Game server (apps/server) for Render (render.yaml at the repo root) or any container host. Build from my-project/.
 FROM node:22-slim
 WORKDIR /app
 
