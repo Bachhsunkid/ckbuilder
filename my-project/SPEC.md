@@ -4,6 +4,14 @@
 **Author:** Trinh Bach · **Track:** CKBuilders · **Spec date:** 2026-11-08
 **MVP window:** Weeks 8–11 (4 weeks), **CKB testnet only, tokens have no value.**
 
+> **As built (2026-11-28).** This is the pre-implementation design and is kept as written, except section 7.1 and the resolutions in section 12. What changed while building:
+> - **Sessions became the way to play** ([ADR 0001](docs/adr/0001-multi-round-sessions.md)): deposit once, off-chain rounds, one withdraw. The single game in this spec still works but is hidden from the menu.
+> - **Tabs:** Play, Leaderboard, Stats and Verify. There is no Pool or Analytics tab.
+> - **Hosting:** Render, Neon and Vercel on free tiers, not AWS.
+> - **Numbers:** the bet args are 185 bytes, not about 170.
+>
+> Current behaviour: [README](README.md), [architecture](docs/architecture.md), [PLAN](PLAN.md) section 2.
+>
 > Items marked **[VERIFY]** are assumptions I have not confirmed against docs, code, or a live node. They are collected in section 12 and must be resolved by the Week 8 spike. All numbers in sections 3, 7 and 9 are my estimates, not measurements.
 
 ## 1. Problem and users
@@ -174,10 +182,10 @@ The page shows five checks in this order: (1) the layout rebuilt from `S` matche
 
 ### 7.1 Stack
 
-- **Web:** Next.js + TypeScript + CCC (wallet connection, transaction building). JoyID signer if CCC supports co-signing flows **[VERIFY]**.
+- **Web:** Next.js + TypeScript + CCC (wallet connection, transaction building). JoyID signs a co-signed session deposit (verified on testnet, 2026-11-28).
 - **Game server:** Node.js/TypeScript, PostgreSQL for sessions, long-lived process (it holds seeds and must answer tile requests).
-- **Script:** TypeScript on ckb-js-vm, as in Weeks 5–6. Fallback to Rust if cycles are too high **[VERIFY]**.
-- **Hosting:** web on Vercel; server and database on one small AWS instance.
+- **Script:** TypeScript on ckb-js-vm, as in Weeks 5–6, deployed as JS source. Cycles fit (section 12), so no Rust fallback.
+- **Hosting (playtest):** web on Vercel; server on Render (Docker); PostgreSQL on Neon. All free tiers.
 - **Why not .NET:** CCC and the script toolchain are TypeScript-first.
 
 ```mermaid
@@ -291,6 +299,20 @@ Planned effort is 4 weeks × 10 h = 40 h, but **my honest estimate for the full 
 7. **[VERIFY]** A relative-time `since` of 15 minutes and 24 hours behaves as intended on testnet (block time variance).
 8. **[VERIFY]** Whether the mine-count and layout rebuild in path B can be done in one transaction without exceeding cycles when combined with the `Q` proof.
 9. **[VERIFY]** Whether an existing CKB project already provides a provably-fair commit-reveal game component to reuse.
+
+**Resolutions (as of 2026-11-28).** Details in [PLAN](PLAN.md) section 2 and [ADR 0001](docs/adr/0001-multi-round-sessions.md) section 12.
+
+| # | Result |
+|---|---|
+| 1 | **Resolved.** Worst-case paths fit: about 20M cycles as bytecode, about 57M as JS source (M0 spike). |
+| 2 | **Resolved.** The locks use `hashCkb` from `@ckb-js-std/core`, and the ckb-testtool tests run the same protocol library on chain and off chain. |
+| 3 | **Resolved.** CCC co-signing works with private-key signers (single games and sessions), and JoyID signs a session deposit (2026-11-28). JoyID with single games is untested. |
+| 4 | **Partly.** Implemented and covered by the rejection tests in `packages/script/test`. No external review yet. |
+| 5 | **Computed, not measured on chain:** args are 185 bytes (`ARGS_LEN`), so the lock args with the 35-byte ckb-js-vm prefix are 220 bytes. Capacity 8 + code hash 32 + hash type 1 + args 220 = **261 CKB**. |
+| 6 | Open. |
+| 7 | **Partly.** Short test values (`D_EXIT=240`, `D_FORFEIT=900`, `D_CHALLENGE=120` and 3600) behaved as intended in the E2E runs and drills. 15 min and 24 h were not run; the server settles 150 s after the window because block median time lags the wall clock. |
+| 8 | **Resolved.** Path B lands in one transaction: 32/32 losses in the E2E runs. |
+| 9 | Open. |
 
 ## 13. Questions for Neon and CKB DevRel (required by the handbook)
 
