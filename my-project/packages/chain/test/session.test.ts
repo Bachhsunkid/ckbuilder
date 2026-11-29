@@ -16,8 +16,10 @@ import {
   checkStateSig,
   decodeSessionLock,
   finalState,
+  houseDepositFor,
   keyHashOf,
   maxStakeFor,
+  minCellFor,
   recoverKeyHash,
   roundProblem,
   roundState,
@@ -161,6 +163,32 @@ describe('round states', () => {
     expect(maxStakeFor(s0, 2)).toBe(HOUSE / 35n);
     expect(maxStakeFor({ ...s0, p: 20n * CKB }, 2)).toBe(20n * CKB);
   });
+  it('keeps every balance payable to the wallet: 63 CKB for a JoyID lock', () => {
+    const joyId = ccc.Script.from({ codeHash: `0x${'d2'.repeat(32)}`, hashType: 'type', args: ccc.hexFrom(new Uint8Array(22).fill(7)) });
+    expect(minCellFor(playerLock)).toBe(61n * CKB);
+    expect(minCellFor(joyId)).toBe(63n * CKB);
+    const limits = { minCell: minCellFor(joyId) };
+    expect(roundProblem({ ...s0, p: 72n * CKB }, 4, 10n * CKB)).toBeNull(); // 62 left: fine for secp256k1
+    expect(roundProblem({ ...s0, p: 72n * CKB }, 4, 10n * CKB, limits)).toMatch(/63 CKB/);
+    expect(roundProblem({ ...s0, p: 73n * CKB }, 4, 10n * CKB, limits)).toBeNull();
+  });
+  it('caps the stake at the max bet agreed at opening', () => {
+    expect(roundProblem(s0, 2, 6n * CKB, { maxBet: 5n * CKB })).toMatch(/max bet of 5 CKB/);
+    expect(roundProblem(s0, 2, 5n * CKB, { maxBet: 5n * CKB })).toBeNull();
+    expect(maxStakeFor(s0, 2, 5n * CKB)).toBe(5n * CKB);
+    // a deposit with headroom keeps the max bet available after the operator loses a round
+    const maxBet = 5n * CKB;
+    const h = houseDepositFor(maxBet);
+    expect(h).toBe(1250n * CKB);
+    expect(maxStakeFor({ ...s0, h: h - 300n * CKB }, 4, maxBet)).toBe(maxBet);
+  });
+  it('tops up a balance the wallet cannot receive when closing', () => {
+    const fin = finalState({ ...s0, p: 6114n * (CKB / 100n), h: HOUSE + DEPOSIT - 6114n * (CKB / 100n) }, 63n * CKB);
+    expect(fin.p).toBe(63n * CKB);
+    expect(fin.p + fin.h).toBe(T);
+    expect(finalState(s0, 63n * CKB)).toEqual(finalState(s0));
+    expect(finalState({ ...s0, p: 0n, h: T }, 63n * CKB).p).toBe(0n);
+  });
 });
 
 describe('session transactions pass the lock rules', () => {
@@ -170,6 +198,16 @@ describe('session transactions pass the lock rules', () => {
     expect(check(tx, open)).toBe(P.OK);
     expect(outTo(tx, playerLock)).toBe(won.p);
     expect(outTo(tx, houseLock)).toBe(won.h - OPERATOR_FEE);
+  });
+
+  it('a topped-up final state replaces one that could not pay out', () => {
+    const odd = 6114n * (CKB / 100n);
+    const stuck = finalState({ ...s0, p: odd, h: T - odd });
+    const fixed = finalState(stuck, 63n * CKB);
+    expect(fixed.n).toBe(stuck.n + 1n);
+    const tx = buildCoopCloseTx({ cell: open, parties, signed: both(fixed) });
+    expect(check(tx, open)).toBe(P.OK);
+    expect(outTo(tx, playerLock)).toBe(63n * CKB);
   });
 
   it('a stale close is answered by a later state, then settles to it', () => {

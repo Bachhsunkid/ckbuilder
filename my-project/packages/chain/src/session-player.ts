@@ -17,12 +17,14 @@ import {
   finalState,
   followSessionCell,
   keyHashOf,
+  minCellFor,
   mustDecodeState,
   newSessionKey,
   postedState,
   roundProblem,
   roundState,
   sessionArgsFromJson,
+  signName,
   settledState,
   signState,
   signedFromJson,
@@ -62,6 +64,8 @@ export interface SessionRecord {
   houseLock: ccc.ScriptLike;
   deposit: string;
   houseDeposit: string;
+  /** largest stake per round; absent on sessions opened before the cap */
+  maxBet?: string;
   depositTx?: string;
   /** the live session cell as far as we know */
   cell?: { txHash: string; index: string };
@@ -94,6 +98,8 @@ export interface ServerSession {
   h: string | null;
   cell: { txHash: string; index: string } | null;
   error?: string | null;
+  /** this wallet's leaderboard name */
+  name?: string | null;
 }
 
 export type DefendResult =
@@ -149,6 +155,11 @@ export class SessionPlayer {
     return mustDecodeState(rec.latest.state);
   }
 
+  /** What the operator accepts for a round of this session (see roundProblem). */
+  static limits(rec: SessionRecord) {
+    return { minCell: minCellFor(rec.playerLock), maxBet: rec.maxBet === undefined ? undefined : BigInt(rec.maxBet) };
+  }
+
   /** Balance outside the active round. */
   static balance(rec: SessionRecord): bigint {
     return SessionPlayer.state(rec).p;
@@ -179,6 +190,7 @@ export class SessionPlayer {
       houseLock: ccc.ScriptLike;
       houses: { outPoint: ccc.OutPointLike; capacity: string; lock: ccc.ScriptLike }[];
       houseDeposit: string;
+      maxBet?: string;
       tx: unknown;
       sigH: string;
     }>('POST', '/api/sessions', { playerLock: lock, playerKeyHash: hex(keyHashOf(key)), deposit: deposit.toString(), maxBet: maxBet.toString() });
@@ -210,6 +222,7 @@ export class SessionPlayer {
       houseLock: res.houseLock,
       deposit: deposit.toString(),
       houseDeposit: res.houseDeposit,
+      maxBet: res.maxBet,
       depositTx: txHash,
       cell: { txHash, index: '0' },
       latest: signedToJson({ state: state0, sigP, sigH: bytes(res.sigH) }),
@@ -277,7 +290,7 @@ export class SessionPlayer {
     if (rec.status !== 'open') throw new Error(`session is ${rec.status}`);
     await this.ack(rec);
     const prev = SessionPlayer.state(rec);
-    const problem = roundProblem(prev, m, stake);
+    const problem = roundProblem(prev, m, stake, SessionPlayer.limits(rec));
     if (problem) throw new Error(problem);
     const args = SessionPlayer.args(rec);
     const key = bytes(rec.key);
@@ -371,6 +384,12 @@ export class SessionPlayer {
     await this.ack(rec).catch(() => undefined);
   }
 
+  /** Names this wallet on the leaderboard, signed with the session key (no wallet popup). */
+  async setName(rec: SessionRecord, name: string): Promise<string> {
+    const res = await this.call<{ name: string }>('POST', `/api/sessions/${rec.id}/name`, { name, sig: hex(signName(bytes(rec.key), rec.id, name)) });
+    return res.name;
+  }
+
   // ---------- closing ----------
 
   private async liveCell(rec: SessionRecord): Promise<SessionCell> {
@@ -380,14 +399,17 @@ export class SessionPlayer {
     return { outPoint: rec.cell!, capacity: live.cellOutput.capacity, args, data: bytes(live.outputData) };
   }
 
-  /** Withdraw with the operator: both sign a final state and one transaction pays both sides now. */
+  /**
+   * Withdraw with the operator: both sign a final state and one transaction pays both sides now.
+   * Also retries a withdrawal whose payout never landed, with a newly signed final state.
+   */
   async withdraw(rec: SessionRecord): Promise<string> {
-    if (rec.status !== 'open') throw new Error(`session is ${rec.status}`);
+    if (rec.status !== 'open' && rec.status !== 'withdrawing') throw new Error(`session is ${rec.status}`);
     await this.ack(rec);
     const prev = SessionPlayer.state(rec);
     if (prev.game) throw new Error('finish the round first');
     const args = SessionPlayer.args(rec);
-    const fin = PS.encodeState(finalState(prev));
+    const fin = PS.encodeState(finalState(prev, minCellFor(rec.playerLock)));
     const sigP = signState(bytes(rec.key), args, fin);
     const res = await this.call<{ sigH: string; txHash: string }>('POST', `/api/sessions/${rec.id}/withdraw`, { sigP: hex(sigP) });
     if (!checkStateSig(bytes(res.sigH), args.houseKeyHash, args, fin)) throw new Error('operator signature on the final state is invalid');

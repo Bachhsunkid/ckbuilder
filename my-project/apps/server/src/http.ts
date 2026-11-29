@@ -59,5 +59,6 @@ export async function buildApp(game: Game, sessions: Sessions, stats = new Stats
   app.post<Round>('/api/sessions/:id/rounds/:round/cashout', async (req) => sessions.cashOut(req.params.id, req.params.round, body(req)));
   app.post<Id>('/api/sessions/:id/ack', async (req) => sessions.ack(req.params.id, body(req)));
   app.post<Id>('/api/sessions/:id/withdraw', async (req) => sessions.withdraw(req.params.id, body(req)));
+  app.post<Id>('/api/sessions/:id/name', async (req) => sessions.setName(req.params.id, body(req)));
   return app;
 }

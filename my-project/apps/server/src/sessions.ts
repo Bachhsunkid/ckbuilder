@@ -10,8 +10,13 @@ import {
   checkDepositTx,
   checkStateSig,
   finalState,
+  houseDepositFor,
   keyHashOf,
+  minCellFor,
   mustDecodeState,
+  NAME_RE,
+  nameMessage,
+  recoverKeyHash,
   roundProblem,
   roundState,
   sessionArgsFromJson,
@@ -43,8 +48,8 @@ function amount(v: unknown, name: string): bigint {
   }
 }
 
-/** Collateral per shannon of stake on the hardest difficulty: the operator deposit covers this for `maxBet`. */
-const HARDEST = P.binom(P.TILES, P.MINES_BY_DIFFICULTY.hard) - 1n;
+/** Largest max bet the operator deposit limit allows. */
+const maxBetLimit = () => config.maxSessionHouse / houseDepositFor(1n);
 
 export class Sessions {
   private readonly key: Uint8Array;
@@ -81,7 +86,7 @@ export class Sessions {
       minDeposit: config.minDeposit.toString(),
       maxDeposit: config.maxDeposit.toString(),
       minStake: config.sessionMinStake.toString(),
-      maxBet: (config.maxSessionHouse / HARDEST).toString(),
+      maxBet: maxBetLimit().toString(),
       houseKeyHash: hex(this.houseKeyHash),
     };
   }
@@ -98,6 +103,10 @@ export class Sessions {
     const r = (await pool.query<RoundRow>('select * from session_rounds where id = $1 and session_id = $2', [roundId, s.id])).rows[0];
     if (!r) throw new ApiError(404, 'no such round');
     return r;
+  }
+
+  limits(s: SessionRow) {
+    return { minCell: minCellFor(s.player_lock as ccc.ScriptLike), maxBet: s.max_bet === null ? undefined : BigInt(s.max_bet) };
   }
 
   private ready(s: SessionRow) {
@@ -123,8 +132,9 @@ export class Sessions {
       throw new ApiError(400, `deposit must be ${ccc.fixedPointToString(config.minDeposit)}–${ccc.fixedPointToString(config.maxDeposit)} CKB`);
     }
     if (maxBet < config.sessionMinStake) throw new ApiError(400, `max bet must be at least ${ccc.fixedPointToString(config.sessionMinStake)} CKB`);
-    const houseDeposit = HARDEST * maxBet;
-    if (houseDeposit > config.maxSessionHouse) throw new ApiError(400, `max bet is at most ${ccc.fixedPointToString(config.maxSessionHouse / HARDEST)} CKB`);
+    if (maxBet > maxBetLimit()) throw new ApiError(400, `max bet is at most ${ccc.fixedPointToString(maxBetLimit())} CKB`);
+    const houseDeposit = houseDepositFor(maxBet);
+    if (deposit < minCellFor(playerLock)) throw new ApiError(400, `deposit must be at least ${ccc.fixedPointToString(minCellFor(playerLock))} CKB for this wallet`);
 
     await this.oneLiveSession(playerLock);
 
@@ -148,8 +158,8 @@ export class Sessions {
       throw new ApiError(400, (e as Error).message);
     }
     await pool.query(
-      `insert into sessions (id, status, player_lock, player_lock_hash, args, deposit, house_deposit, house_in, state)
-       values ($1, 'committed', $2, $3, $4, $5, $6, $7, $8)`,
+      `insert into sessions (id, status, player_lock, player_lock_hash, args, deposit, house_deposit, house_in, state, max_bet)
+       values ($1, 'committed', $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         id,
         JSON.stringify(playerLock),
@@ -159,6 +169,7 @@ export class Sessions {
         houseDeposit.toString(),
         houseKeys.join(','),
         JSON.stringify({ state: hex(state0), sigP: null, sigH: hex(sigH) }),
+        maxBet.toString(),
       ],
     );
     return {
@@ -167,6 +178,7 @@ export class Sessions {
       houseLock: this.house.lock,
       houses: houses.map((h) => ({ outPoint: h.outPoint, capacity: h.capacity.toString(), lock: h.lock })),
       houseDeposit: houseDeposit.toString(),
+      maxBet: maxBet.toString(),
       tx,
       sigH: hex(sigH),
     };
@@ -247,7 +259,7 @@ export class Sessions {
       const m = Number(body.m);
       const stake = amount(body.stake, 'stake');
       if (stake < config.sessionMinStake) throw new ApiError(400, `minimum stake is ${ccc.fixedPointToString(config.sessionMinStake)} CKB`);
-      const problem = roundProblem(mustDecodeState(s.state.state), m, stake);
+      const problem = roundProblem(mustDecodeState(s.state.state), m, stake, this.limits(s));
       if (problem) throw new ApiError(400, problem);
       await pool.query("update session_rounds set status = 'abandoned', updated_at = now() where session_id = $1 and status = 'sealed'", [id]);
       const roundId = randomUUID();
@@ -274,7 +286,7 @@ export class Sessions {
       const sigP = hexN(body.sigP, PS.SIG_LEN, 'sigP');
       const args = sessionArgsFromJson(s.args);
       const prev = mustDecodeState(s.state.state);
-      const problem = roundProblem(prev, r.m, BigInt(r.stake));
+      const problem = roundProblem(prev, r.m, BigInt(r.stake), this.limits(s));
       if (problem) throw new ApiError(409, problem);
       const next = roundState(prev, { R: bytes(r.root_r), C, Q, m: r.m, s: BigInt(r.stake) });
       const enc = PS.encodeState(next);
@@ -362,20 +374,26 @@ export class Sessions {
     });
   }
 
-  /** Cooperative withdrawal: we countersign the final state and broadcast the payout. */
+  /**
+   * Cooperative withdrawal: we countersign the final state and broadcast the payout. A withdrawal
+   * whose payout never landed (the session cell is still live) can be signed again: that is how a
+   * final state the wallet cannot receive (61.14 CKB to JoyID) is replaced by a topped-up one.
+   */
   async withdraw(id: string, body: { sigP?: unknown }) {
     return withBet(id, async () => {
       const s = await this.mustGet(id);
-      this.ready(s);
+      if (s.status === 'withdrawing') {
+        if (!(await this.cell(s))) throw new ApiError(409, 'the payout is already on chain');
+      } else this.ready(s);
       const prev = mustDecodeState(s.state.state);
       if (prev.game) throw new ApiError(409, 'finish the round first');
       const args = sessionArgsFromJson(s.args);
-      const enc = PS.encodeState(finalState(prev));
+      const enc = PS.encodeState(finalState(prev, minCellFor(s.player_lock as ccc.ScriptLike)));
       const sigP = hexN(body.sigP, PS.SIG_LEN, 'sigP');
       if (!checkStateSig(sigP, args.playerKeyHash, args, enc)) throw new ApiError(400, 'sigP does not sign the final state');
       const sigH = this.sign(args, enc);
       const signed = { state: enc, sigP, sigH };
-      await updateSession(id, { status: 'withdrawing', state: { state: hex(enc), sigP: hex(sigP), sigH: hex(sigH) } }, 'open');
+      await updateSession(id, { status: 'withdrawing', state: { state: hex(enc), sigP: hex(sigP), sigH: hex(sigH) }, error: null }, s.status);
       const txHash = await this.sendCoop({ ...s, state: { state: hex(enc), sigP: hex(sigP), sigH: hex(sigH) } }, signed).catch((e) => {
         void updateSession(id, { error: `coop close: ${String(e).slice(0, 300)}` });
         return null;
@@ -391,6 +409,30 @@ export class Sessions {
     const txHash = await this.send(tx);
     await updateSession(s.id, { chain_tx: txHash });
     return txHash;
+  }
+
+  /**
+   * Leaderboard name for the wallet behind this session. The session key signs it, which proves
+   * the request comes from whoever opened the session with that wallet.
+   */
+  async setName(id: string, body: { name?: unknown; sig?: unknown }) {
+    const s = await this.mustGet(id);
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    if (!NAME_RE.test(name)) throw new ApiError(400, 'a name is 3–20 letters, digits, _ or -');
+    const sig = hexN(body.sig, PS.SIG_LEN, 'sig');
+    const k = recoverKeyHash(sig, nameMessage(id, name));
+    if (!k || !P.bytesEqual(k, sessionArgsFromJson(s.args).playerKeyHash)) throw new ApiError(400, 'sig is not from this session key');
+    try {
+      await pool.query(
+        `insert into player_names (player_lock_hash, name, name_key) values ($1, $2, $3)
+           on conflict (player_lock_hash) do update set name = excluded.name, name_key = excluded.name_key, updated_at = now()`,
+        [s.player_lock_hash, name, name.toLowerCase()],
+      );
+    } catch (e) {
+      if ((e as { code?: string }).code === '23505') throw new ApiError(409, 'that name is taken');
+      throw e;
+    }
+    return { name };
   }
 
   /** Frees the house cells reserved for a deposit that never went out. */
@@ -418,9 +460,11 @@ export class Sessions {
     const s = await this.mustGet(id);
     const st = mustDecodeState(s.state.state);
     const rounds = (await pool.query<RoundRow>("select * from session_rounds where session_id = $1 and status <> 'abandoned' order by created_at desc limit 50", [id])).rows;
+    const name = (await pool.query<{ name: string }>('select name from player_names where player_lock_hash = $1', [s.player_lock_hash])).rows[0]?.name ?? null;
     return {
       id: s.id,
       status: s.status,
+      name,
       n: st.n.toString(),
       p: st.p.toString(),
       h: st.h.toString(),

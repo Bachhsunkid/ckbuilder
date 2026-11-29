@@ -85,6 +85,8 @@ export interface SessionRow {
   args: import('@ckb-mines/chain/session').SessionArgsJson;
   deposit: string;
   house_deposit: string;
+  /** null for sessions opened before stakes were capped */
+  max_bet: string | null;
   house_in: string | null;
   deposit_tx: string | null;
   cell: string | null;

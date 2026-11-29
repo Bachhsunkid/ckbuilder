@@ -76,7 +76,7 @@ signatures: 65-byte recoverable secp256k1 over stateHash, one per key
 
 ### 4.3 Client and server rules for signing a state
 
-- **New round:** `s ≤ p`, and `p − s` is either `0` or at least 61 CKB, so no balance becomes unpayable dust. The operator collateral must fit: `(C(9,m)−1)·s ≤ h`.
+- **New round:** `s ≤ p`, and `p − s` is either `0` or at least the smallest cell the player's wallet lock can own (61 CKB for secp256k1, 63 CKB for JoyID: `minCellFor`), so no balance becomes unpayable dust. `s` is at most the max bet agreed at opening. The operator collateral must fit: `(C(9,m)−1)·s ≤ h`.
 - **Win:** the round settles to `p' = p − s + payout(s, k, m)`, where `payout` is the existing protocol function with the 5%-of-profit fee.
 - **Loss:** the round settles to `p' = p − s`.
 - **Per round:** the operator reveals the seed `S` when the round settles, win or lose. The client runs the five Verify checks immediately.
@@ -153,7 +153,7 @@ stateDiagram-v2
 - Round active and `lossProven`: player gets `p`, operator gets `h + escrow`.
 - Round active, not `lossProven`: player gets `p + payout(s, k, m)` with `k` from posted receipts (`k = 0` returns the stake), operator gets the rest.
 
-**Dust.** A share below 61 CKB cannot be its own cell. It goes to the other side, the same rule as today's exit path. The signing rules in 4.3 keep the player's balance out of that range.
+**Dust.** A share below 61 CKB cannot be its own cell. It goes to the other side, the same rule as today's exit path. The signing rules in 4.3 keep the player's balance out of that range. The lock only knows 61 CKB; a wallet lock with longer args needs more (JoyID: 63 CKB), so the off-chain rules use the real minimum of the player's lock (see "Changes after the playtest").
 
 **Fees.** Each transition may spend at most `MAX_FEE` (proposal: 0.01 CKB) from the cell capacity. Fees come out of the operator's share. Only when the operator's share is too small do they come out of the player's.
 
@@ -263,7 +263,7 @@ The full rule set was written: `packages/protocol/src/session.ts` (`checkSession
 
 **Choices made while building.**
 - **House key.** The operator signs states with its wallet key, so `houseKeyHash` equals its lock args.
-- **Operator deposit.** `H = 125 × maxBet`, which covers the best case on Hard. After the player wins, `h` shrinks, and so does the largest stake per difficulty. The UI disables a difficulty the deposit no longer covers.
+- **Operator deposit.** `H = 125 × maxBet`, which covers the best case on Hard. After the player wins, `h` shrinks, and so does the largest stake per difficulty. The UI disables a difficulty the deposit no longer covers. (Superseded on 2026-11-30: `H = 250 × maxBet`, see below.)
 - **Idle sessions.** The operator closes an idle session unilaterally after `SESSION_IDLE`, with its latest state. It does not first try a cooperative close (decision 4 proposed that); the player keeps everything it is owed, and only waits `D_challenge` longer.
 - **Unsigned win.** If the player never countersigns a win and the session ends on chain, the operator posts the receipts it issued itself, so the player is paid as the rules say.
 - **An abandoned round** (tiles opened, no cash-out, no loss) settles with `k` = posted receipts, and `k = 0` returns the stake.
@@ -278,3 +278,9 @@ The full rule set was written: `packages/protocol/src/session.ts` (`checkSession
 - **One live session per wallet.** Creating a new session expires the wallet's earlier one if it was never signed.
 - **Sign window.** A `committed` session that is not opened within `SESSION_COMMIT_TIMEOUT` (900 s) expires and its house cells are released. 5 minutes was too short for a passkey wallet (JoyID). A late `/open` gets 409; the client marks its record failed, since nothing can reach the chain without the operator's co-signature.
 - **Single game hidden** from the menu (decision 2).
+
+**Changes after the playtest (2026-11-30).**
+- **Smallest payable balance per wallet.** A JoyID session ended with a balance of 61.14 CKB. The lock requires the player to receive exactly that, but a JoyID cell (22-byte lock args) occupies 63 CKB, so neither the cooperative close nor a settlement could pay it and the session cell was stuck. Signing rules now use `minCellFor(playerLock)` instead of 61 CKB. A session already in that state is fixed off-chain: the withdrawal can be signed again while the payout has not landed, and the operator tops the balance up to the wallet's minimum in the new final state (the lock checks only the signatures and the shares, so a later final state is valid). No lock change or redeploy.
+- **Max bet is enforced and the deposit has headroom.** The max bet chosen at opening is stored (`sessions.max_bet`) and the operator refuses a larger stake on any difficulty. The operator deposit is `H = 2 × 125 × maxBet`, so the largest stake stays at the max bet until the operator has lost about one best case. Trade-off: each session holds twice as much operator CKB, so about half as many sessions fit at once; the playtest keeps `MAX_SESSION_HOUSE_CKB=1250`, which now means a 5 CKB max bet.
+- **Leaderboard names** are off-chain: `POST /api/sessions/:id/name` with a signature of the session key over the name, stored per player lock hash in `player_names`, unique ignoring case.
+

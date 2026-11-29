@@ -108,3 +108,14 @@ create table if not exists session_reveals (
   created_at timestamptz not null default now(),
   primary key (round_id, tile)
 );
+
+-- largest stake per round, agreed when the session opened; null for sessions from before the cap
+alter table sessions add column if not exists max_bet bigint;
+
+-- display names on the leaderboard, set with a signature of the wallet's session key
+create table if not exists player_names (
+  player_lock_hash text primary key,
+  name text not null,
+  name_key text not null unique,       -- lower(name): names are unique ignoring case
+  updated_at timestamptz not null default now()
+);
