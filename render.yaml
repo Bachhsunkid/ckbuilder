@@ -6,7 +6,8 @@ services:
     runtime: docker
     plan: free
     region: singapore
-    branch: ckb-mines-launch
+    branch: main
+    autoDeployTrigger: commit # deploy every push to main; rootDir limits it to changes under my-project/
     rootDir: my-project
     dockerfilePath: ./Dockerfile
     dockerContext: .

@@ -91,7 +91,7 @@ Public API limits (env): `RATE_LIMIT_PER_MIN` (600 requests per IP), `SESSION_CR
 Game server on Render (free web service, Docker), database on Neon (free Postgres), web app on Vercel. Testnet only.
 
 1. **Database (Neon).** Create a project and copy its direct (non-pooled) connection string, ending in `?sslmode=require`.
-2. **Server (Render).** New → Blueprint, pick this repository. It reads [`render.yaml`](../render.yaml) at the repo root: one free web service `ckb-mines-api` in Singapore, built from `my-project/Dockerfile` on branch `ckb-mines-launch`. A push does not redeploy it in the current setup: use **Manual Deploy → Deploy latest commit** in the Render dashboard. Fill in the two secrets it asks for:
+2. **Server (Render).** New → Blueprint, pick this repository. It reads [`render.yaml`](../render.yaml) at the repo root: one free web service `ckb-mines-api` in Singapore, built from `my-project/Dockerfile` on branch `main`. Every push to `main` that changes something under `my-project/` deploys it (`autoDeployTrigger: commit`, limited by `rootDir`). Fill in the two secrets it asks for:
 
    | Variable | Value |
    |---|---|
@@ -100,7 +100,7 @@ Game server on Render (free web service, Docker), database on Neon (free Postgre
 
    The blueprint also sets `CORS_ORIGIN`, `D_CHALLENGE=3600` (1 h window for the playtest), `SESSION_IDLE=900` and `MAX_SESSION_HOUSE_CKB=1250` (max bet 10 CKB). `TRUST_PROXY=1` comes from the Dockerfile. A free service stops after 15 minutes without traffic, which would also stop the watchers, so the server pings its own `RENDER_EXTERNAL_URL` every 10 minutes (`KEEPALIVE_URL` overrides it on other hosts). `/api/health` answers `{"ok":true}`.
 3. **House cells.** Each open session holds 125 × max bet + 61 CKB of operator cells. Split the balance so several sessions fit at once (`npm run house:split --workspace apps/server`, run locally with the same `PRIVATE_KEY`).
-4. **Web (Vercel).** Project with root directory `apps/web` and framework Next.js, deployed from `my-project` with `npx vercel deploy --prod` (`.vercelignore` keeps `.env` files and the server out of the upload). Live at https://ckb-mines.vercel.app. Variables: `NEXT_PUBLIC_API` = the Render URL, `NEXT_PUBLIC_SITE_URL` = the Vercel URL. Never set `NEXT_PUBLIC_DEV_PRIVATE_KEY` there; the dev-key button only exists under `next dev`.
+4. **Web (Vercel).** Project connected to this GitHub repository, root directory `my-project/apps/web`, framework Next.js, production branch `main`. Every push to `main` deploys production; other branches get preview deployments. Live at https://ckb-mines.vercel.app. Variables: `NEXT_PUBLIC_API` = the Render URL, `NEXT_PUBLIC_SITE_URL` = the Vercel URL. Never set `NEXT_PUBLIC_DEV_PRIVATE_KEY` there; the dev-key button only exists under `next dev`.
 5. **Check.** Open the site, connect a wallet, open a small session, play a round, withdraw. Then run a short E2E against the public API: `cd apps/server && npx tsx scripts/session-e2e.ts --api https://<render-url> --sessions 3 --max-bet 5`.
 
 ## Tests
