@@ -109,7 +109,7 @@ function Shell() {
           </span>
         )}
       </header>
-      <main>
+      <main key={tab} className="page">
         {tab === 'play' && <Session signer={signer} balance={balance} address={address} onConnect={open} />}
         {tab === 'single' && <Play signer={signer} balance={balance} walletName={useDev ? 'dev key' : wallet?.name} onConnect={open} />}
         {tab === 'verify' && <Verify />}

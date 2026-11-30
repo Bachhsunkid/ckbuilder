@@ -21,6 +21,7 @@ interface Summary {
 
 interface Player {
   address: string;
+  name: string | null;
   rounds: number;
   wagered: string;
   net: string;
@@ -102,7 +103,7 @@ export function Leaderboard() {
             <thead>
               <tr>
                 <th scope="col">#</th>
-                <th scope="col">Wallet</th>
+                <th scope="col">Player</th>
                 <th scope="col" className="num">
                   Profit
                 </th>
@@ -124,8 +125,8 @@ export function Leaderboard() {
                   <tr key={p.address}>
                     <td>{i + 1}</td>
                     <td>
-                      <a href={`${EXPLORER}/address/${p.address}`} target="_blank" rel="noreferrer">
-                        {shortAddr(p.address)}
+                      <a href={`${EXPLORER}/address/${p.address}`} target="_blank" rel="noreferrer" title={p.address}>
+                        {p.name ?? shortAddr(p.address)}
                       </a>
                     </td>
                     <td className="num" style={{ color: net < 0n ? 'var(--stamp)' : undefined }}>

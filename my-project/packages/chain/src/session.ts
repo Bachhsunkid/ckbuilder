@@ -53,10 +53,24 @@ export function stateHashFor(args: PS.SessionArgs, state: Uint8Array): Uint8Arra
 }
 
 /** 65-byte signature in CKB order (r, s, recovery id); noble's "recovered" format puts the id first. */
-export function signState(priv: Uint8Array, args: PS.SessionArgs, state: Uint8Array): Uint8Array {
-  const sig = secp256k1.sign(stateHashFor(args, state), priv, { prehash: false, format: 'recovered' });
+function sign65(priv: Uint8Array, msg: Uint8Array): Uint8Array {
+  const sig = secp256k1.sign(msg, priv, { prehash: false, format: 'recovered' });
   return P.concat(sig.slice(1), sig.slice(0, 1));
 }
+
+export function signState(priv: Uint8Array, args: PS.SessionArgs, state: Uint8Array): Uint8Array {
+  return sign65(priv, stateHashFor(args, state));
+}
+
+// ---------- leaderboard names ----------
+
+/** Letters, digits, `_` and `-`, 3 to 20 characters. */
+export const NAME_RE = /^[A-Za-z0-9_-]{3,20}$/;
+
+/** What the session key signs to name its wallet on the leaderboard. Off chain only. */
+export const nameMessage = (sessionId: string, name: string): Uint8Array => H(new TextEncoder().encode(`ckb-mines leaderboard name ${sessionId} ${name}`));
+
+export const signName = (priv: Uint8Array, sessionId: string, name: string): Uint8Array => sign65(priv, nameMessage(sessionId, name));
 
 /** Same rule as the lock's keyHashOf, with noble instead of the VM's native secp256k1. */
 export const recoverKeyHash: PS.KeyHashOf = (sig, msg) => {
@@ -94,28 +108,63 @@ export function settledState(live: PS.SessionState, paid: bigint): PS.SessionSta
   return { n: live.n + 1n, p: live.p + paid, h: live.h + escrow - paid, final: false, game: null };
 }
 
-export function finalState(s: PS.SessionState): PS.SessionState {
-  return { n: s.n + 1n, p: s.p, h: s.h, final: true, game: null };
+/**
+ * Smallest cell `lock` can own with no type and no data: 61 CKB for a secp256k1 wallet, 63 CKB for
+ * JoyID. A payout below this cannot be created, so a balance must be 0 or at least this much.
+ */
+export function minCellFor(lock: ccc.ScriptLike): bigint {
+  const size = BigInt(ccc.CellOutput.from({ capacity: 0n, lock }).occupiedSize) * P.SHANNONS_PER_CKB;
+  return size > P.MIN_CELL ? size : P.MIN_CELL;
+}
+
+/**
+ * The final state of a cooperative close. A balance the player's wallet cannot hold as a cell
+ * (a session from before minCellFor, e.g. 61.14 CKB for JoyID) is topped up by the operator.
+ */
+export function finalState(s: PS.SessionState, minCell = P.MIN_CELL): PS.SessionState {
+  const gap = minCell - s.p;
+  const top = s.p > 0n && gap > 0n && s.h >= gap ? gap : 0n;
+  return { n: s.n + 1n, p: s.p + top, h: s.h - top, final: true, game: null };
+}
+
+export interface RoundLimits {
+  /** minCellFor(playerLock) */
+  minCell?: bigint;
+  /** largest stake agreed when the session opened; none for sessions opened before the cap */
+  maxBet?: bigint;
 }
 
 /** Why the operator refuses this round (ADR 0001 section 4.3), or null. */
-export function roundProblem(s: PS.SessionState, m: number, stake: bigint): string | null {
+export function roundProblem(s: PS.SessionState, m: number, stake: bigint, limits: RoundLimits = {}): string | null {
+  const minCell = limits.minCell ?? P.MIN_CELL;
   if (s.final) return 'session is closing';
   if (s.game) return 'a round is still active';
   if (!P.validMines(m)) return 'm must be 2, 3 or 4';
   if (stake <= 0n) return 'stake must be positive';
   if (stake > s.p) return 'stake is more than your balance';
+  if (limits.maxBet !== undefined && stake > limits.maxBet) return `stake is above this session's max bet of ${ccc.fixedPointToString(limits.maxBet)} CKB`;
   const rest = s.p - stake;
-  if (rest !== 0n && rest < P.MIN_CELL) return 'stake would leave less than 61 CKB: bet it all or bet less';
+  if (rest !== 0n && rest < minCell) return `stake would leave less than ${ccc.fixedPointToString(minCell)} CKB: bet it all or bet less`;
   if (P.collateral(stake, m) > s.h) return 'the operator deposit cannot cover this stake';
   return null;
 }
 
-/** Largest stake the operator deposit covers for `m` mines. */
-export const maxStakeFor = (s: PS.SessionState, m: number): bigint => {
-  const byHouse = s.h / (P.binom(P.TILES, m) - 1n);
-  return byHouse < s.p ? byHouse : s.p;
+/** Largest stake the operator deposit covers for `m` mines, within the session's max bet. */
+export const maxStakeFor = (s: PS.SessionState, m: number, maxBet?: bigint): bigint => {
+  let cap = s.h / (P.binom(P.TILES, m) - 1n);
+  if (s.p < cap) cap = s.p;
+  if (maxBet !== undefined && maxBet < cap) cap = maxBet;
+  return cap;
 };
+
+/**
+ * The operator deposits this many times the best case of one max bet on Hard, so wins do not shrink
+ * the largest stake: it stays at the max bet until the operator has lost about one full best case.
+ */
+export const HOUSE_HEADROOM = 2n;
+
+/** Operator deposit for a session with this max bet. */
+export const houseDepositFor = (maxBet: bigint): bigint => HOUSE_HEADROOM * (P.binom(P.TILES, P.MINES_BY_DIFFICULTY.hard) - 1n) * maxBet;
 
 // ---------- JSON forms ----------
 

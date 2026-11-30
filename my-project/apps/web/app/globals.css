@@ -53,7 +53,7 @@ main { padding-top: 28px; }
 
 .status { margin: 0; min-height: 26px; font-size: 18px; font-weight: 500; }
 .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: 100%; max-width: 460px; }
-.tile { aspect-ratio: 1 / 1; min-height: 56px; border-radius: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0; border: 2px solid var(--ink); background: var(--paper); cursor: default; }
+.tile { transition: background-color 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.08s, transform 0.08s; aspect-ratio: 1 / 1; min-height: 56px; border-radius: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 0; border: 2px solid var(--ink); background: var(--paper); cursor: default; }
 .tile .num { font-size: 34px; font-weight: 600; line-height: 1; }
 .tile .cap { font-size: 13px; min-height: 16px; line-height: 16px; }
 .tile.hidden { background: repeating-linear-gradient(135deg, var(--paper) 0 7px, #e6e9ef 7px 9px); }
@@ -88,7 +88,7 @@ main { padding-top: 28px; }
 .kv dd { margin: 0; }
 .lead { flex: 1; min-width: 12px; height: 14px; background: linear-gradient(to right, #8d96a6 50%, transparent 0) 0 calc(100% - 4px) / 6px 2px repeat-x; }
 
-.btn { min-height: 56px; border-radius: 2px; border: 0; background: var(--blue); color: #fff; font-size: 19px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 0 var(--ink); width: 100%; padding: 0 16px; }
+.btn { min-height: 56px; border-radius: 2px; border: 0; background: var(--blue); color: #fff; font-size: 19px; font-weight: 700; cursor: pointer; box-shadow: 0 4px 0 var(--ink); width: 100%; padding: 0 16px; transition: background-color 0.15s, color 0.15s, box-shadow 0.08s, transform 0.08s; }
 .btn:active:not(:disabled) { transform: translateY(3px); box-shadow: 0 1px 0 var(--ink); }
 .btn:disabled { background: #c3c9d4; color: #3c4454; box-shadow: none; transform: translateY(3px); cursor: not-allowed; }
 .btn.ghost { background: transparent; color: var(--ink); border: 2px solid var(--ink); box-shadow: none; min-height: 52px; font-size: 17px; }
@@ -113,8 +113,21 @@ main { padding-top: 28px; }
 .checks li.bad .st { background: var(--stamp); color: #fff; }
 .checks .st { font-size: 14px; font-weight: 700; white-space: nowrap; padding: 0 8px; }
 
+/* step and page changes: a short fade and lift instead of a jump */
+.swap { display: flex; flex-direction: column; gap: 18px; animation: swap 0.2s ease-out both; }
+.page { animation: page 0.18s ease-out both; }
+@keyframes swap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes page { from { opacity: 0; } to { opacity: 1; } }
+
+.check { display: flex; gap: 10px; align-items: center; font-size: 15px; cursor: pointer; min-height: 32px; }
+.check input { width: 20px; height: 20px; accent-color: var(--blue); margin: 0; flex: 0 0 auto; }
+.name-form { display: flex; gap: 8px; margin-top: 10px; }
+.name-form input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 10px; font-size: 15px; border: 2px solid var(--ink); border-radius: 0; background: var(--paper); }
+.name-form .btn { width: auto; flex: 0 0 auto; min-height: 44px; }
+
 @media (prefers-reduced-motion: reduce) {
-  .stamp, .log li { animation: none; }
+  .stamp, .log li, .swap, .page { animation: none; }
+  .btn, .tile { transition: none; }
 }
 
 /* first-visit guide */

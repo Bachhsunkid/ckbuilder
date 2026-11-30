@@ -33,7 +33,7 @@ flowchart TB
 | Element | Role |
 |---|---|
 | Player | Connects a wallet, deposits once, plays off-chain rounds, withdraws. Can close a session alone if the operator disappears. |
-| Operator | Holds the house key, keeps enough free house cells for collateral (125 × max bet + 61 CKB per session). |
+| Operator | Holds the house key, keeps enough free house cells for collateral (250 × max bet + 61 CKB per session). |
 | Wallet | Signs exactly one transaction per session: the deposit. Rounds and the cooperative withdraw are signed by a browser-held session key. |
 | CKB testnet | The only place money moves. The `mines-session` lock decides who gets paid, so the operator's database is never the source of truth for balances. |
 
@@ -93,7 +93,7 @@ flowchart TB
 
   subgraph api [Game server]
     http[HTTP API<br/><code>http.ts</code><br/>routes, CORS, rate limit, errors]
-    sessions[Sessions<br/><code>sessions.ts</code><br/>create, open, rounds, ack, withdraw]
+    sessions[Sessions<br/><code>sessions.ts</code><br/>create, open, rounds, ack, withdraw, name]
     game[Game<br/><code>bets.ts</code><br/>single on-chain bets]
     stats[Stats<br/><code>stats.ts</code><br/>summary, leaderboard, 15 s cache]
     house[House<br/><code>house.ts</code><br/>operator wallet, cell reservation]
@@ -193,7 +193,7 @@ sequenceDiagram
   participant C as CKB testnet
   W->>W: new session key, saved before anything irreversible
   W->>S: POST /api/sessions (playerLock, keyHash, deposit, maxBet)
-  S->>S: reserve house cells (125 × maxBet + 61 CKB), status committed
+  S->>S: reserve house cells (250 × maxBet + 61 CKB), status committed
   S-->>W: args, deposit tx with the house inputs, sigH(state 0)
   W->>W: check args, tx and sigH, then sign state 0 with the session key
   W->>J: add player inputs and fee, sign deposit (the only wallet popup)
@@ -298,6 +298,6 @@ flowchart LR
 | Web build | `npx vercel deploy --prod` from `my-project`; `NEXT_PUBLIC_API` points at Render |
 | Secrets | `PRIVATE_KEY`, `DATABASE_URL` in the Render dashboard only |
 | Cold start | Free Render sleeps after 15 min idle; the web app retries `/api/config` and says it is waking the server |
-| Capacity | Concurrent sessions = free house cells ÷ (125 × max bet + 61 CKB); about 13 at a 5 CKB max bet |
+| Capacity | Concurrent sessions = free house cells ÷ (250 × max bet + 61 CKB); about 6 at a 5 CKB max bet |
 
 Step-by-step setup: [README, Deploy](../README.md#deploy-public-testnet).

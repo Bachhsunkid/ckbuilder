@@ -41,7 +41,7 @@ Deployed lock (testnet): code hash `0x61099b4eaf55abe66cb28d19a919e79cc89e4e29b1
 
 Design and threat model: [ADR 0001](docs/adr/0001-multi-round-sessions.md). In short:
 
-1. **Deposit once.** The player's wallet signs one transaction that locks the player deposit and an operator deposit (125 × the chosen max bet) in a session cell.
+1. **Deposit once.** The player's wallet signs one transaction that locks the player deposit and an operator deposit (250 × the chosen max bet: twice the best case on Hard) in a session cell.
 2. **Rounds are off-chain.** Each round is a state signed by both sides: the player with a session key generated in the browser (no popup), the operator with its key. A full round takes about 36 ms locally and about 1.2 s on the free public deployment (a few HTTP round trips and database writes).
 3. **Withdraw when you want.** The session key and the operator sign a final state and one transaction pays both sides. No wallet popup: the wallet signs only the deposit.
 4. **Without the operator.** The player posts its latest co-signed state (`CLOSE`), then its receipts for an unfinished round. After `D_challenge` anyone can `SETTLE`. A stale state is answered with a later one (`UPDATE`); a loss is proven with the seed (`LOSS`). Payouts always go to the wallet lock in the session args.
@@ -63,7 +63,7 @@ Requirements: Node 22, Docker, a funded **testnet** key.
    ```
    PRIVATE_KEY=0x...
    ```
-3. One time: split the operator balance into house cells, so several sessions (and single bets) can run at once. Arguments are the cell count and the CKB in each cell (default 8 × 3000). A session at max bet `b` needs one cell of at least 125 × `b` + 61 CKB, for example 686 CKB at `b` = 5.
+3. One time: split the operator balance into house cells, so several sessions (and single bets) can run at once. Arguments are the cell count and the CKB in each cell (default 8 × 3000). A session at max bet `b` needs one cell of at least 250 × `b` + 61 CKB, for example 1,311 CKB at `b` = 5.
    ```bash
    npm run house:split --workspace apps/server -- 8 3000
    ```
@@ -80,7 +80,7 @@ Requirements: Node 22, Docker, a funded **testnet** key.
    cd apps/server && npx tsx scripts/dev-wallet.ts
    ```
 
-Session settings (env): `D_CHALLENGE` (86400 s; use about 120 for tests), `SESSION_IDLE` (1800 s, after which the operator closes an idle session on its own), `SESSION_COMMIT_TIMEOUT` (900 s the operator holds a table while the wallet signs the deposit; passkey wallets can take minutes), `MIN_DEPOSIT_CKB` (100), `MAX_DEPOSIT_CKB` (2000), `MAX_SESSION_HOUSE_CKB` (2500, which caps the max bet at 20 CKB). Each open session holds 125 × max bet + 61 CKB of house cells (one large enough cell if there is one, otherwise several merged), so split the operator balance into enough cells for the sessions you expect at once.
+Session settings (env): `D_CHALLENGE` (86400 s; use about 120 for tests), `SESSION_IDLE` (1800 s, after which the operator closes an idle session on its own), `SESSION_COMMIT_TIMEOUT` (900 s the operator holds a table while the wallet signs the deposit; passkey wallets can take minutes), `MIN_DEPOSIT_CKB` (100), `MAX_DEPOSIT_CKB` (2000), `MAX_SESSION_HOUSE_CKB` (2500, which caps the max bet at 10 CKB). Each open session holds 250 × max bet + 61 CKB of house cells (one large enough cell if there is one, otherwise several merged), so split the operator balance into enough cells for the sessions you expect at once.
 
 Other server settings (env): `PORT`, `DATABASE_URL`, `CKB_RPC_URL`, `CORS_ORIGIN` (comma-separated origins allowed), `MAX_COLLATERAL_CKB` (2500), `MIN_STAKE_CKB` (10, single games), `SESSION_MIN_STAKE_CKB` (1), `COMMIT_TIMEOUT`, `WATCH_INTERVAL_MS`.
 
@@ -91,15 +91,15 @@ Public API limits (env): `RATE_LIMIT_PER_MIN` (600 requests per IP), `SESSION_CR
 Game server on Render (free web service, Docker), database on Neon (free Postgres), web app on Vercel. Testnet only.
 
 1. **Database (Neon).** Create a project and copy its direct (non-pooled) connection string, ending in `?sslmode=require`.
-2. **Server (Render).** New → Blueprint, pick this repository. It reads [`render.yaml`](../render.yaml) at the repo root: one free web service `ckb-mines-api` in Singapore, built from `my-project/Dockerfile` on branch `main`. Every push to `main` that changes something under `my-project/` deploys it (`autoDeployTrigger: commit`, limited by `rootDir`). Fill in the two secrets it asks for:
+2. **Server (Render).** New → Blueprint, pick this repository. It reads [`render.yaml`](../render.yaml) at the repo root: one free web service `ckb-mines-api` in Singapore, built from `my-project/Dockerfile` on branch `main`. Deploy with **Manual Deploy → Deploy latest commit** in the Render dashboard. `render.yaml` asks for `autoDeployTrigger: commit`, but pushes only reach Render once the Render account has a GitHub deployment credential for this repository (Account settings → Git Deployment Credentials); the current account has none. Fill in the two secrets it asks for:
 
    | Variable | Value |
    |---|---|
    | `PRIVATE_KEY` | operator key (testnet) |
    | `DATABASE_URL` | the Neon connection string |
 
-   The blueprint also sets `CORS_ORIGIN`, `D_CHALLENGE=3600` (1 h window for the playtest), `SESSION_IDLE=900` and `MAX_SESSION_HOUSE_CKB=1250` (max bet 10 CKB). `TRUST_PROXY=1` comes from the Dockerfile. A free service stops after 15 minutes without traffic, which would also stop the watchers, so the server pings its own `RENDER_EXTERNAL_URL` every 10 minutes (`KEEPALIVE_URL` overrides it on other hosts). `/api/health` answers `{"ok":true}`.
-3. **House cells.** Each open session holds 125 × max bet + 61 CKB of operator cells. Split the balance so several sessions fit at once (`npm run house:split --workspace apps/server`, run locally with the same `PRIVATE_KEY`).
+   The blueprint also sets `CORS_ORIGIN`, `D_CHALLENGE=3600` (1 h window for the playtest), `SESSION_IDLE=900` and `MAX_SESSION_HOUSE_CKB=1250` (max bet 5 CKB). `TRUST_PROXY=1` comes from the Dockerfile. A free service stops after 15 minutes without traffic, which would also stop the watchers, so the server pings its own `RENDER_EXTERNAL_URL` every 10 minutes (`KEEPALIVE_URL` overrides it on other hosts). `/api/health` answers `{"ok":true}`.
+3. **House cells.** Each open session holds 250 × max bet + 61 CKB of operator cells. Split the balance so several sessions fit at once (`npm run house:split --workspace apps/server`, run locally with the same `PRIVATE_KEY`).
 4. **Web (Vercel).** Project connected to this GitHub repository, root directory `my-project/apps/web`, framework Next.js, production branch `main`. Every push to `main` deploys production; other branches get preview deployments. Live at https://ckb-mines.vercel.app. Variables: `NEXT_PUBLIC_API` = the Render URL, `NEXT_PUBLIC_SITE_URL` = the Vercel URL. Never set `NEXT_PUBLIC_DEV_PRIVATE_KEY` there; the dev-key button only exists under `next dev`.
 5. **Check.** Open the site, connect a wallet, open a small session, play a round, withdraw. Then run a short E2E against the public API: `cd apps/server && npx tsx scripts/session-e2e.ts --api https://<render-url> --sessions 3 --max-bet 5`.
 

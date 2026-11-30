@@ -1,7 +1,7 @@
 'use client';
 import { ccc } from '@ckb-ccc/connector-react';
 import { H, bytes, lockHash, receiptFromJson } from '@ckb-mines/chain';
-import { PS, maxStakeFor, mustDecodeState, sessionArgsFromJson } from '@ckb-mines/chain/session';
+import { NAME_RE, PS, houseDepositFor, maxStakeFor, minCellFor, mustDecodeState, roundProblem, sessionArgsFromJson } from '@ckb-mines/chain/session';
 import { SessionPlayer, type DefendResult, type RoundRecord, type SessionRecord } from '@ckb-mines/chain/session-player';
 import * as P from '@ckb-mines/protocol';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
@@ -27,6 +27,7 @@ import {
 import { Hero, Ladder, Row, countdown, useNow, type Phase } from './Play';
 
 const LIVE = new Set(['opening', 'open', 'withdrawing', 'closing']);
+const AUTO_NEXT = 'ckb-mines:auto-next';
 
 const OPEN_STEPS = ['Check the session terms', 'Sign the deposit in your wallet', 'Send it to the operator', 'Wait for one block (about 30–60 s)'];
 const OPEN_PROGRESS: Record<string, number> = { 'session terms checked': 1, 'deposit signed': 2, 'deposit sent': 3 };
@@ -76,6 +77,12 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
   const [m, setM] = useState(2);
   const [stakeCkb, setStakeCkb] = useState(10);
   const [allIn, setAllIn] = useState(false);
+  // most players keep the same bet: start the next round straight away with it
+  const [autoNext, setAutoNext] = useState(false);
+  useEffect(() => setAutoNext(localStorage.getItem(AUTO_NEXT) === '1'), []);
+  const [walletMin, setWalletMin] = useState<bigint>(P.MIN_CELL);
+  const [name, setName] = useState<string | null>(null);
+  const [nameInput, setNameInput] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState<number | null>(null);
   const [error, setError] = useState<string>();
@@ -141,10 +148,12 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
     if (!signer) return;
     let live = true;
     void (async () => {
-      const mine = ccc.hexFrom(lockHash((await signer.getRecommendedAddressObj()).script));
+      const lock = (await signer.getRecommendedAddressObj()).script;
+      const mine = ccc.hexFrom(lockHash(lock));
       const saved = loadSessions().find((s) => LIVE.has(s.status) && s.args.playerLockHash === mine);
       if (!live) return;
       setMine(mine);
+      setWalletMin(minCellFor(lock));
       if (saved) setRec(saved);
     })();
     return () => {
@@ -181,6 +190,19 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
     return () => {
       live = false;
       clearInterval(t);
+    };
+  }, [player, rec?.id, rec?.status]);
+
+  // this wallet's leaderboard name, kept by the operator
+  useEffect(() => {
+    if (!player || !rec || rec.status === 'opening' || rec.status === 'failed') return;
+    let live = true;
+    player.status(rec.id).then(
+      (s) => live && (setName(s.name ?? null), setNameInput(s.name ?? '')),
+      () => {},
+    );
+    return () => {
+      live = false;
     };
   }, [player, rec?.id, rec?.status]);
 
@@ -226,12 +248,15 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
   const cashNow = live ? P.payout(roundStake, k, round!.m).payout : 0n;
 
   const minStake = cfg ? Number(BigInt(cfg.minStake) / CKB) : 1;
-  const cap = state ? maxStakeFor(state, curM) : 0n;
+  const limits = rec ? SessionPlayer.limits(rec) : undefined;
+  const minCell = limits?.minCell ?? walletMin;
+  const cap = state ? maxStakeFor(state, curM, limits?.maxBet) : 0n;
   const p = state?.p ?? 0n;
-  const sliderMax = state ? Number(((cap < p - P.MIN_CELL ? cap : p - P.MIN_CELL) > 0n ? (cap < p - P.MIN_CELL ? cap : p - P.MIN_CELL) : 0n) / CKB) : 0;
+  const partialMax = cap < p - minCell ? cap : p - minCell;
+  const sliderMax = state ? Number((partialMax > 0n ? partialMax : 0n) / CKB) : 0;
   const canAllIn = state !== null && p <= cap && p >= BigInt(minStake) * CKB;
   const stake = allIn && canAllIn ? p : BigInt(Math.min(stakeCkb, Math.max(sliderMax, minStake))) * CKB;
-  const stakeOk = state !== null && stake >= BigInt(minStake) * CKB && stake <= cap && (stake === p || p - stake >= P.MIN_CELL);
+  const stakeOk = state !== null && stake >= BigInt(minStake) * CKB && stake <= cap && (stake === p || p - stake >= minCell);
   useEffect(() => {
     if (sliderMax <= 0) return; // no session yet: keep the default instead of clamping it to nothing
     setStakeCkb((s) => Math.min(Math.max(s, minStake), Math.max(sliderMax, minStake)));
@@ -241,8 +266,8 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
   const maxDeposit = cfg ? Number(BigInt(cfg.maxDeposit) / CKB) : 2000;
   const maxBetLimit = cfg ? Number(BigInt(cfg.maxBet) / CKB) : 20;
   const deposit = BigInt(depositCkb) * CKB;
-  const houseDeposit = (P.binom(9, 4) - 1n) * BigInt(maxBetCkb) * CKB;
-  const need = deposit + P.MIN_CELL + CKB;
+  const houseDeposit = houseDepositFor(BigInt(maxBetCkb) * CKB);
+  const need = deposit + walletMin + CKB;
   const tables = houseFree === undefined ? undefined : Number(houseFree / (houseDeposit + P.MIN_CELL));
   const enough = balance !== undefined && balance >= need;
   const dChallenge = rec ? Number(rec.args.dChallenge) : cfg ? Number(cfg.dChallenge) : 0;
@@ -295,8 +320,28 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
     });
   const bank = () => act('Banking the round…', () => player!.cashOut(rec!));
   const nextRound = () => {
+    const last = rec!.round;
     rec!.round = undefined;
     save(rec!);
+    if (!autoNext || !last) return;
+    // same difficulty and stake, lowered to what the balance and the operator deposit still allow
+    const st = SessionPlayer.state(rec!);
+    const top = maxStakeFor(st, last.m, SessionPlayer.limits(rec!).maxBet);
+    const want = BigInt(last.stake) < top ? BigInt(last.stake) : top;
+    if (want < BigInt(minStake) * CKB || roundProblem(st, last.m, want, SessionPlayer.limits(rec!))) return; // back to the controls
+    setM(last.m);
+    if (want !== st.p) setAllIn(false);
+    setStakeCkb(Number(want / CKB));
+    act('Sealing the layout…', () => player!.startRound(rec!, last.m, want));
+  };
+  const saveName = () =>
+    act('Saving your name…', async () => {
+      const n = await player!.setName(rec!, nameInput.trim());
+      setName(n);
+    });
+  const toggleAutoNext = (on: boolean) => {
+    setAutoNext(on);
+    localStorage.setItem(AUTO_NEXT, on ? '1' : '0');
   };
   const withdraw = () => act('Withdrawing…', () => player!.withdraw(rec!));
   const newSession = () => {
@@ -314,7 +359,7 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
         : rec.status === 'open' && live
           ? { label: k === 0 ? `End round, keep ${ckb(roundStake)} CKB` : `Bank ${ckb(cashNow)} CKB`, run: bank, disabled: !!busy || serverDown }
           : rec.status === 'open' && ended
-            ? { label: 'Next round', run: nextRound }
+            ? { label: autoNext ? 'Next round · same bet' : 'Next round', run: nextRound, disabled: !!busy || serverDown }
             : rec.status === 'open'
               ? { label: `Start round · ${ckb(stake)} CKB`, run: startRound, disabled: !stakeOk || !!busy || serverDown }
               : rec.status === 'closed'
@@ -465,260 +510,310 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
             {rec ? `No. ${rec.id.slice(0, 8)} · state ${state!.n}` : 'Not opened yet'}
           </div>
 
-          {!rec ? (
-            <>
-              <label className="dash" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span className="mono" style={{ fontSize: 14 }}>
-                  DEPOSIT <b style={{ fontSize: 20 }}>{depositCkb} CKB</b>
-                </span>
-                <input type="range" min={minDeposit} max={Math.min(maxDeposit, 1000)} step={10} value={depositCkb} disabled={!!busy} onChange={(e) => setDepositCkb(Number(e.target.value))} />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <span className="mono" style={{ fontSize: 14 }}>
-                  MAX BET <b style={{ fontSize: 20 }}>{maxBetCkb} CKB</b>
-                </span>
-                <input type="range" min={minStake} max={maxBetLimit} step={1} value={maxBetCkb} disabled={!!busy} onChange={(e) => setMaxBetCkb(Number(e.target.value))} />
-                <span className="note">The operator locks enough to pay your best case at this bet, even on Hard.</span>
-              </label>
-              <dl className="kv mono">
-                <Row k="You deposit" v={`${ckb(deposit)} CKB`} />
-                <Row k="Operator deposits" v={`${ckb(houseDeposit)} CKB`} />
-                <Row k="Wallet signatures" v="1 (deposit only)" />
-                <Row k="Fee" v="5% of profit" />
-                <Row k="Close alone, window" v={cfg ? humanWindow(Number(cfg.dChallenge)) : '…'} />
-                {tables !== undefined && <Row k="Tables free at this max bet" v={tables > 20 ? '20+' : String(tables)} />}
-              </dl>
-              {tables === 0 && (
-                <p className="note" role="status">
-                  All tables are taken at this max bet. Lower the max bet, or try again in a few minutes as sessions close.
-                </p>
-              )}
-              {signer && balance !== undefined && !enough && !opening && (
-                <div className="voucher">
-                  <b className="mono">GET TESTNET CKB FIRST</b>
-                  <span style={{ fontSize: 15 }}>
-                    Your wallet holds {ckb(balance)} CKB. A {depositCkb} CKB session needs {ckb(need)} CKB (deposit, 61 CKB change, fee). Paste your address into the{' '}
-                    <a href={FAUCET} target="_blank" rel="noreferrer">
-                      Nervos faucet
-                    </a>
-                    ; the balance above updates by itself.
+          {/* keyed by step, so each change of step fades in instead of jumping */}
+          <div className="swap" key={`${rec?.status ?? 'none'}-${phase}`}>
+            {!rec ? (
+              <>
+                <label className="dash" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span className="mono" style={{ fontSize: 14 }}>
+                    DEPOSIT <b style={{ fontSize: 20 }}>{depositCkb} CKB</b>
                   </span>
-                  {address && (
-                    <button
-                      className="btn ghost"
-                      onClick={() =>
-                        void copyText(address).then((ok) => {
-                          setCopied(ok);
-                          setTimeout(() => setCopied(false), 2000);
-                        })
-                      }
-                    >
-                      {copied ? 'Address copied ✓' : 'Copy my address'}
-                    </button>
-                  )}
-                </div>
-              )}
-              {opening && <OpenSteps step={openStep} now={now} signWithin={cfg?.signWithin} />}
-              {primary && (
-                <button className="btn" disabled={primary.disabled} onClick={primary.run}>
-                  {primary.label}
-                </button>
-              )}
-              {past.length > 0 && (
-                <details>
-                  <summary className="mono" style={{ fontSize: 14, cursor: 'pointer' }}>
-                    PAST SESSIONS ({past.length})
-                  </summary>
-                  <ol className="log">
-                    {past.map((s) => (
-                      <li key={s.id}>
-                        <span className="mark chain" aria-hidden />
-                        <span className="text mono" style={{ fontSize: 14 }}>
-                          No. {s.id.slice(0, 8)} · {s.rounds.length} round{s.rounds.length === 1 ? '' : 's'} · deposit {ckb(s.deposit)} → paid {ckb(s.paidOut ?? '0')}
-                          {s.closeTx && (
-                            <>
-                              {' · '}
-                              <a href={`${EXPLORER}/transaction/${s.closeTx}`} target="_blank" rel="noreferrer">
-                                tx
-                              </a>
-                            </>
-                          )}
-                        </span>
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              )}
-            </>
-          ) : rec.status === 'opening' ? (
-            <>
-              <dl className="kv mono">
-                <Row k="You deposit" v={`${ckb(rec.deposit)} CKB`} />
-                <Row k="Operator deposits" v={`${ckb(rec.houseDeposit)} CKB`} />
-              </dl>
-              <OpenSteps step={Math.max(openStep, 3)} since={rec.createdAt} now={now} tx={rec.depositTx} />
-              {primary && (
-                <button className="btn" disabled={primary.disabled} onClick={primary.run}>
-                  {primary.label}
-                </button>
-              )}
-            </>
-          ) : (
-            <>
-              <dl className="kv mono">
-                <Row k="Your balance" v={`${ckb(state!.p)} CKB`} />
-                <Row k="Operator balance" v={`${ckb(state!.h)} CKB`} />
-                {state!.game && <Row k="In this round" v={`${ckb(PS.sessionEscrow(state!.game))} CKB`} />}
-                <Row k="Rounds played" v={String(rec.rounds.length)} />
-              </dl>
-
-              {rec.status === 'open' && !live && !ended && (
-                <>
-                  <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }} disabled={!!busy}>
-                    <legend className="mono" style={{ fontSize: 14, marginBottom: 8 }}>
-                      DIFFICULTY
-                    </legend>
-                    {[2, 3, 4].map((x) => {
-                      const fits = maxStakeFor(state!, x) >= BigInt(minStake) * CKB;
-                      return (
-                        <button key={x} className="diff" aria-pressed={m === x} disabled={!fits} onClick={() => setM(x)}>
-                          <b style={{ minWidth: 72 }}>{DIFFICULTY[x]}</b>
-                          <span className="mono" style={{ fontSize: 14 }}>
-                            {fits ? `up to ${(maxStakeFor(state!, x) / CKB).toString()} CKB · first tile ${mult(1, x)}` : 'operator deposit too low'}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </fieldset>
-                  <label className="dash" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <span className="mono" style={{ fontSize: 14 }}>
-                      STAKE <b style={{ fontSize: 20 }}>{ckb(stake)} CKB</b>
+                  <input type="range" min={minDeposit} max={Math.min(maxDeposit, 1000)} step={10} value={depositCkb} disabled={!!busy} onChange={(e) => setDepositCkb(Number(e.target.value))} />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <span className="mono" style={{ fontSize: 14 }}>
+                    MAX BET <b style={{ fontSize: 20 }}>{maxBetCkb} CKB</b>
+                  </span>
+                  <input type="range" min={minStake} max={maxBetLimit} step={1} value={maxBetCkb} disabled={!!busy} onChange={(e) => setMaxBetCkb(Number(e.target.value))} />
+                  <span className="note">The operator locks twice your best case at this bet on Hard, so a few wins do not lower your max bet.</span>
+                </label>
+                <dl className="kv mono">
+                  <Row k="You deposit" v={`${ckb(deposit)} CKB`} />
+                  <Row k="Operator deposits" v={`${ckb(houseDeposit)} CKB`} />
+                  <Row k="Wallet signatures" v="1 (deposit only)" />
+                  <Row k="Fee" v="5% of profit" />
+                  <Row k="Close alone, window" v={cfg ? humanWindow(Number(cfg.dChallenge)) : '…'} />
+                  {tables !== undefined && <Row k="Tables free at this max bet" v={tables > 20 ? '20+' : String(tables)} />}
+                </dl>
+                {tables === 0 && (
+                  <p className="note" role="status">
+                    All tables are taken at this max bet. Lower the max bet, or try again in a few minutes as sessions close.
+                  </p>
+                )}
+                {signer && balance !== undefined && !enough && !opening && (
+                  <div className="voucher">
+                    <b className="mono">GET TESTNET CKB FIRST</b>
+                    <span style={{ fontSize: 15 }}>
+                      Your wallet holds {ckb(balance)} CKB. A {depositCkb} CKB session needs {ckb(need)} CKB (deposit, {ckb(walletMin)} CKB change, fee). Paste your address into the{' '}
+                      <a href={FAUCET} target="_blank" rel="noreferrer">
+                        Nervos faucet
+                      </a>
+                      ; the balance above updates by itself.
                     </span>
-                    <input
-                      type="range"
-                      min={minStake}
-                      max={Math.max(sliderMax, minStake)}
-                      step={1}
-                      value={stakeCkb}
-                      disabled={!!busy || sliderMax < minStake}
-                      onChange={(e) => {
-                        setAllIn(false);
-                        setStakeCkb(Number(e.target.value));
-                      }}
-                    />
-                    {canAllIn && (
-                      <button className="btn ghost" aria-pressed={allIn} onClick={() => setAllIn(!allIn)}>
-                        {allIn ? 'All in ✓' : `All in · ${ckb(p)} CKB`}
+                    {address && (
+                      <button
+                        className="btn ghost"
+                        onClick={() =>
+                          void copyText(address).then((ok) => {
+                            setCopied(ok);
+                            setTimeout(() => setCopied(false), 2000);
+                          })
+                        }
+                      >
+                        {copied ? 'Address copied ✓' : 'Copy my address'}
                       </button>
                     )}
-                    <span className="note">A round leaves either nothing or at least 61 CKB in your balance, so every balance stays payable.</span>
-                  </label>
-                  <button className="btn" disabled={primary?.disabled} onClick={startRound}>
-                    {primary?.label}
+                  </div>
+                )}
+                {opening && <OpenSteps step={openStep} now={now} signWithin={cfg?.signWithin} />}
+                {primary && (
+                  <button className="btn" disabled={primary.disabled} onClick={primary.run}>
+                    {primary.label}
                   </button>
-                </>
-              )}
-
-              {rec.status === 'open' && live && (
-                <button className="btn" disabled={primary?.disabled} onClick={bank}>
-                  {primary?.label}
-                </button>
-              )}
-
-              {ended && (
-                <>
-                  {checks && (
+                )}
+                {past.length > 0 && (
+                  <details>
+                    <summary className="mono" style={{ fontSize: 14, cursor: 'pointer' }}>
+                      PAST SESSIONS ({past.length})
+                    </summary>
                     <ol className="log">
-                      {checks.map((c) => (
-                        <li key={c.name}>
-                          <span className={`mark ${c.ok ? 'chain' : 'warn'}`} aria-hidden />
-                          <span className="text">
-                            {c.ok ? '✓' : '✗'} {c.name}
+                      {past.map((s) => (
+                        <li key={s.id}>
+                          <span className="mark chain" aria-hidden />
+                          <span className="text mono" style={{ fontSize: 14 }}>
+                            No. {s.id.slice(0, 8)} · {s.rounds.length} round{s.rounds.length === 1 ? '' : 's'} · deposit {ckb(s.deposit)} → paid {ckb(s.paidOut ?? '0')}
+                            {s.closeTx && (
+                              <>
+                                {' · '}
+                                <a href={`${EXPLORER}/transaction/${s.closeTx}`} target="_blank" rel="noreferrer">
+                                  tx
+                                </a>
+                              </>
+                            )}
                           </span>
                         </li>
                       ))}
                     </ol>
-                  )}
-                  {rec.status === 'open' && (
-                    <button className="btn" onClick={nextRound}>
-                      Next round
-                    </button>
-                  )}
-                </>
-              )}
-
-              {rec.status === 'open' && !live && (
-                <button className="btn ghost" disabled={!!busy || serverDown} onClick={withdraw}>
-                  Withdraw {ckb(state!.p)} CKB now
-                </button>
-              )}
-
-              {(rec.status === 'closing' || (rec.status === 'open' && serverDown)) && (
-                <div className="voucher">
-                  <b className="mono">CLOSE WITHOUT THE OPERATOR</b>
-                  {rec.status === 'open' ? (
-                    <>
-                      <span style={{ fontSize: 15 }}>
-                        Post your latest co-signed state on chain. After {humanWindow(dChallenge)} it pays you {ckb(state!.p)} CKB
-                        {live && k > 0 ? ` plus this round's ${ckb(cashNow)} CKB from your ${k} receipt${k === 1 ? '' : 's'}` : ''}.
-                      </span>
-                      <button className="btn warn" disabled={!!busy} onClick={() => act('Posting your state…', () => player!.closeAlone(rec))}>
-                        Close alone
-                      </button>
-                    </>
-                  ) : (
-                    <span className="mono" style={{ fontSize: 15 }}>
-                      {closing?.settleAt
-                        ? now < closing.settleAt
-                          ? `Window ends in ${countdown(closing.settleAt - now)}; collecting after that.`
-                          : 'Window over; collecting (the chain clock lags a few minutes).'
-                        : defend?.phase === 'posted'
-                          ? `Posted ${defend.action}; waiting for the block.`
-                          : 'Waiting for the chain…'}
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {rec.status === 'closed' && (
-                <>
-                  <p className="hero-l1">Paid {ckb(rec.paidOut ?? '0')} CKB to your wallet</p>
-                  {rec.closeTx && (
-                    <a className="hash mono" href={`${EXPLORER}/transaction/${rec.closeTx}`} target="_blank" rel="noreferrer">
-                      {short(rec.closeTx)}
-                    </a>
-                  )}
-                  <button className="btn" onClick={newSession}>
-                    New session
+                  </details>
+                )}
+              </>
+            ) : rec.status === 'opening' ? (
+              <>
+                <dl className="kv mono">
+                  <Row k="You deposit" v={`${ckb(rec.deposit)} CKB`} />
+                  <Row k="Operator deposits" v={`${ckb(rec.houseDeposit)} CKB`} />
+                </dl>
+                <OpenSteps step={Math.max(openStep, 3)} since={rec.createdAt} now={now} tx={rec.depositTx} />
+                {primary && (
+                  <button className="btn" disabled={primary.disabled} onClick={primary.run}>
+                    {primary.label}
                   </button>
-                </>
-              )}
+                )}
+              </>
+            ) : (
+              <>
+                <dl className="kv mono">
+                  <Row k="Your balance" v={`${ckb(state!.p)} CKB`} />
+                  <Row k="Operator balance" v={`${ckb(state!.h)} CKB`} />
+                  {state!.game && <Row k="In this round" v={`${ckb(PS.sessionEscrow(state!.game))} CKB`} />}
+                  <Row k="Rounds played" v={String(rec.rounds.length)} />
+                </dl>
 
-              {rec.rounds.length > 0 && (
+                {rec.status === 'open' && !live && !ended && (
+                  <>
+                    <fieldset style={{ border: 0, padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: 8 }} disabled={!!busy}>
+                      <legend className="mono" style={{ fontSize: 14, marginBottom: 8 }}>
+                        DIFFICULTY
+                      </legend>
+                      {[2, 3, 4].map((x) => {
+                        const top = maxStakeFor(state!, x, limits?.maxBet);
+                        const fits = top >= BigInt(minStake) * CKB;
+                        return (
+                          <button key={x} className="diff" aria-pressed={m === x} disabled={!fits} onClick={() => setM(x)}>
+                            <b style={{ minWidth: 72 }}>{DIFFICULTY[x]}</b>
+                            <span className="mono" style={{ fontSize: 14 }}>
+                              {fits ? `up to ${(top / CKB).toString()} CKB · first tile ${mult(1, x)}` : 'operator deposit too low'}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </fieldset>
+                    <label className="dash" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <span className="mono" style={{ fontSize: 14 }}>
+                        STAKE <b style={{ fontSize: 20 }}>{ckb(stake)} CKB</b>
+                      </span>
+                      <input
+                        type="range"
+                        min={minStake}
+                        max={Math.max(sliderMax, minStake)}
+                        step={1}
+                        value={stakeCkb}
+                        disabled={!!busy || sliderMax < minStake}
+                        onChange={(e) => {
+                          setAllIn(false);
+                          setStakeCkb(Number(e.target.value));
+                        }}
+                      />
+                      {canAllIn && (
+                        <button className="btn ghost" aria-pressed={allIn} onClick={() => setAllIn(!allIn)}>
+                          {allIn ? 'All in ✓' : `All in · ${ckb(p)} CKB`}
+                        </button>
+                      )}
+                      <span className="note">
+                        A round leaves either nothing or at least {ckb(minCell)} CKB in your balance (the smallest cell your wallet can receive), so every balance stays payable.
+                      </span>
+                    </label>
+                    <button className="btn" disabled={primary?.disabled} onClick={startRound}>
+                      {primary?.label}
+                    </button>
+                  </>
+                )}
+
+                {rec.status === 'open' && live && (
+                  <button className="btn" disabled={primary?.disabled} onClick={bank}>
+                    {primary?.label}
+                  </button>
+                )}
+
+                {ended && (
+                  <>
+                    {checks && (
+                      <ol className="log">
+                        {checks.map((c) => (
+                          <li key={c.name}>
+                            <span className={`mark ${c.ok ? 'chain' : 'warn'}`} aria-hidden />
+                            <span className="text">
+                              {c.ok ? '✓' : '✗'} {c.name}
+                            </span>
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    {rec.status === 'open' && (
+                      <>
+                        <label className="check">
+                          <input type="checkbox" checked={autoNext} onChange={(e) => toggleAutoNext(e.target.checked)} />
+                          <span>Start the next round right away, same difficulty and stake</span>
+                        </label>
+                        <button className="btn" disabled={primary?.disabled} onClick={nextRound}>
+                          {primary?.label}
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+
+                {rec.status === 'open' && !live && (
+                  <button className="btn ghost" disabled={!!busy || serverDown} onClick={withdraw}>
+                    Withdraw {ckb(state!.p)} CKB now
+                  </button>
+                )}
+
+                {rec.status === 'withdrawing' && (
+                  <>
+                    <span className="note">If the payout has not landed after a few minutes, sign it again: the operator builds a new payout from the same balance.</span>
+                    <button className="btn ghost" disabled={!!busy} onClick={withdraw}>
+                      Retry withdraw
+                    </button>
+                  </>
+                )}
+
+                {(rec.status === 'closing' || (rec.status === 'open' && serverDown)) && (
+                  <div className="voucher">
+                    <b className="mono">CLOSE WITHOUT THE OPERATOR</b>
+                    {rec.status === 'open' ? (
+                      <>
+                        <span style={{ fontSize: 15 }}>
+                          Post your latest co-signed state on chain. After {humanWindow(dChallenge)} it pays you {ckb(state!.p)} CKB
+                          {live && k > 0 ? ` plus this round's ${ckb(cashNow)} CKB from your ${k} receipt${k === 1 ? '' : 's'}` : ''}.
+                        </span>
+                        <button className="btn warn" disabled={!!busy} onClick={() => act('Posting your state…', () => player!.closeAlone(rec))}>
+                          Close alone
+                        </button>
+                      </>
+                    ) : (
+                      <span className="mono" style={{ fontSize: 15 }}>
+                        {closing?.settleAt
+                          ? now < closing.settleAt
+                            ? `Window ends in ${countdown(closing.settleAt - now)}; collecting after that.`
+                            : 'Window over; collecting (the chain clock lags a few minutes).'
+                          : defend?.phase === 'posted'
+                            ? `Posted ${defend.action}; waiting for the block.`
+                            : 'Waiting for the chain…'}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {rec.status === 'closed' && (
+                  <>
+                    <p className="hero-l1">Paid {ckb(rec.paidOut ?? '0')} CKB to your wallet</p>
+                    {rec.closeTx && (
+                      <a className="hash mono" href={`${EXPLORER}/transaction/${rec.closeTx}`} target="_blank" rel="noreferrer">
+                        {short(rec.closeTx)}
+                      </a>
+                    )}
+                    <button className="btn" onClick={newSession}>
+                      New session
+                    </button>
+                  </>
+                )}
+
+                {rec.rounds.length > 0 && (
+                  <details>
+                    <summary className="mono" style={{ fontSize: 14, cursor: 'pointer' }}>
+                      ROUNDS ({rec.rounds.length})
+                    </summary>
+                    <ol className="log">
+                      {rec.rounds.map((r) => {
+                        const ok = roundChecks(rec, r)?.every((c) => c.ok);
+                        return (
+                          <li key={r.id}>
+                            <span className={`mark ${r.status === 'lost' ? 'warn' : 'chain'}`} aria-hidden />
+                            <span className="text mono" style={{ fontSize: 14 }}>
+                              {DIFFICULTY[r.m]} {ckb(r.stake)} → {r.status === 'lost' ? 'mine' : `${ckb(r.paid ?? '0')} (${r.receipts.length} safe)`} {ok ? '✓ verified' : ok === false ? '✗ check failed' : ''}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </details>
+                )}
                 <details>
                   <summary className="mono" style={{ fontSize: 14, cursor: 'pointer' }}>
-                    ROUNDS ({rec.rounds.length})
+                    LEADERBOARD NAME {name ? `· ${name}` : '· not set'}
                   </summary>
-                  <ol className="log">
-                    {rec.rounds.map((r) => {
-                      const ok = roundChecks(rec, r)?.every((c) => c.ok);
-                      return (
-                        <li key={r.id}>
-                          <span className={`mark ${r.status === 'lost' ? 'warn' : 'chain'}`} aria-hidden />
-                          <span className="text mono" style={{ fontSize: 14 }}>
-                            {DIFFICULTY[r.m]} {ckb(r.stake)} → {r.status === 'lost' ? 'mine' : `${ckb(r.paid ?? '0')} (${r.receipts.length} safe)`} {ok ? '✓ verified' : ok === false ? '✗ check failed' : ''}
-                          </span>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  <form
+                    className="name-form"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      saveName();
+                    }}
+                  >
+                    <label className="sr" htmlFor="player-name">
+                      Leaderboard name
+                    </label>
+                    <input
+                      id="player-name"
+                      className="mono"
+                      value={nameInput}
+                      maxLength={20}
+                      placeholder="3–20 letters, digits, _ or -"
+                      onChange={(e) => setNameInput(e.target.value)}
+                      disabled={!!busy}
+                    />
+                    <button className="btn ghost" type="submit" disabled={!!busy || !NAME_RE.test(nameInput.trim()) || nameInput.trim() === name}>
+                      Save
+                    </button>
+                  </form>
+                  <span className="note">Shown instead of your address. Signed with this session's key, so no wallet popup.</span>
                 </details>
-              )}
-              <a className="note mono" style={{ fontSize: 13 }} href={sessionBackupUrl(rec)} download={`ckb-mines-session-${rec.id.slice(0, 8)}.json`}>
-                Download session backup (needed to close alone from another browser)
-              </a>
-            </>
-          )}
+                <a className="note mono" style={{ fontSize: 13 }} href={sessionBackupUrl(rec)} download={`ckb-mines-session-${rec.id.slice(0, 8)}.json`}>
+                  Download session backup (needed to close alone from another browser)
+                </a>
+              </>
+            )}
+          </div>
           {error && (
             <p className="err" role="alert">
               {error}

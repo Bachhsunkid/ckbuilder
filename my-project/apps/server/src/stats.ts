@@ -76,11 +76,12 @@ export class Stats {
     const since = days ? `and r.updated_at > now() - interval '${days} days'` : '';
     return this.cached(`leaderboard:${days ?? 'all'}`, async () => {
       const rows = (
-        await pool.query<{ player_lock_hash: string; player_lock: ccc.ScriptLike; rounds: string; wagered: string; net: string; biggest: string | null }>(
-          `select s.player_lock_hash, (array_agg(s.player_lock))[1] as player_lock,
+        await pool.query<{ player_lock_hash: string; player_lock: ccc.ScriptLike; name: string | null; rounds: string; wagered: string; net: string; biggest: string | null }>(
+          `select s.player_lock_hash, (array_agg(s.player_lock))[1] as player_lock, min(n.name) as name,
                   count(*) as rounds, sum(r.stake) as wagered,
                   sum(coalesce(r.paid, 0) - r.stake) as net, max(r.paid) as biggest
              from session_rounds r join sessions s on s.id = r.session_id
+             left join player_names n on n.player_lock_hash = s.player_lock_hash
             where r.status in ${SETTLED} ${since}
             group by s.player_lock_hash
             order by net desc
@@ -101,6 +102,7 @@ export class Stats {
         period: days ? period : 'all',
         players: rows.map((x) => ({
           address: ccc.Address.fromScript(ccc.Script.from(x.player_lock), this.house.client).toString(),
+          name: x.name,
           rounds: Number(x.rounds),
           wagered: x.wagered,
           net: x.net,
