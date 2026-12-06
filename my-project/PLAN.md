@@ -81,10 +81,13 @@ A session counts as OK when it pays out on chain, the player receives exactly th
   - `loss`, passed: the player hit a mine, refused to sign, closed on the round state and posted a receipt. The operator posted the loss proof; the player got exactly its 130 CKB balance outside the round.
   - `stale-player`, passed: the player posted its opening state (150 CKB) after losing to 140. The operator posted the later state about 40 s later; the payout was exactly 140 CKB.
   - Idle close, passed three times (two harness leftovers, one unsigned loss): the operator closed alone after `SESSION_IDLE`, posted the loss proof where it had one, and settled with exact amounts.
-  - **Not run:** `stale-house` (the player's browser must defend while the operator is down) and `killed` (operator stopped mid-round). Both need the server stopped by hand. The player-side code paths they exercise (`defend()` posting UPDATE, RECEIPTS and SETTLE) did run in the 19 close-alone sessions above.
+  - `killed`, passed (2026-12-06): a round was live with 2 receipts when the operator server was stopped. The player closed alone, posted its receipts, and settled after the 120 s window: exactly 153.39285714 CKB, including the round's 2 safe tiles. After the restart the server recorded the same close. Close `0x84732be1…3cbd`, receipts `0xfa2ede82…d1ae`, settle `0xced84c7b…2049`.
+  - `stale-house`, passed (2026-12-06): the player won up to 151.36 CKB, then the opening state (150 CKB, better for the operator) was posted with the server stopped. The player's `defend()` answered with state 2 and settled alone: exactly 151.35714284 CKB. Stale close `0xa7624ec9…9609`, update `0x9c6580f1…79f7`, settle `0xa9ff4c0c…031e`.
+  - Both ran against a local server with `D_CHALLENGE=120`, using the same operator wallet as the public deployment. Results are in `e2e-results/`.
 - **Web app, by hand with the dev key:** opened a 150 CKB session (one signature), lost one round and banked one (balance updated instantly, 5/5 checks in the browser), withdrew 142.71 CKB in one transaction.
 - **Unit and mock tests:** 116/116 pass (protocol 28, script 62, chain 22, server 4).
-- **Not covered (2026-11-14):** JoyID (passed later on the public site, section 2); production `D_CHALLENGE`; more than 3 concurrent E2E players; the two drills above.
+- **Not covered (2026-11-14):** JoyID (passed later on the public site, section 2); production `D_CHALLENGE`; more than 3 concurrent E2E players. The two remaining drills passed on 2026-12-06 (above).
+- **Payout time on the public deployment (2026-12-06):** 4/4 coop sessions exact. The withdraw request answered in 0.62–0.79 s; the payout was committed 32–45 s after the request. The wait is the block, not the server, so the panel now links the payout transaction and says it takes one block.
 
 ## 3. Constraints that set the order
 

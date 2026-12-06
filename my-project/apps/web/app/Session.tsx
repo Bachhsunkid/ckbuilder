@@ -382,7 +382,7 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
       : rec.status === 'opening'
         ? 'Waiting for your deposit to land in a block…'
         : rec.status === 'withdrawing'
-          ? 'Paying out both sides in one transaction…'
+          ? 'Payout sent. Waiting for the next block, usually 30–60 s.'
           : rec.status === 'closing'
             ? 'Closing on chain. This page collects for you when the window ends.'
             : rec.status === 'closed'
@@ -711,6 +711,11 @@ export function Session(props: { signer?: ccc.Signer; balance?: bigint; address?
 
                 {rec.status === 'withdrawing' && (
                   <>
+                    {rec.closeTx && (
+                      <a className="hash mono" href={`${EXPLORER}/transaction/${rec.closeTx}`} target="_blank" rel="noreferrer">
+                        Payout tx {short(rec.closeTx)}
+                      </a>
+                    )}
                     <span className="note">If the payout has not landed after a few minutes, sign it again: the operator builds a new payout from the same balance.</span>
                     <button className="btn ghost" disabled={!!busy} onClick={withdraw}>
                       Retry withdraw

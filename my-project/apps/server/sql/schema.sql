@@ -119,3 +119,13 @@ create table if not exists player_names (
   name_key text not null unique,       -- lower(name): names are unique ignoring case
   updated_at timestamptz not null default now()
 );
+
+-- playtest feedback sent from the site; read by the operator in the database console
+create table if not exists feedback (
+  id bigserial primary key,
+  message text not null,
+  contact text,                        -- optional: how to reply (Telegram, email, ...)
+  address text,                        -- optional: the connected wallet, if any
+  page text,
+  created_at timestamptz not null default now()
+);

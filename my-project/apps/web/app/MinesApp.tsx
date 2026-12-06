@@ -2,6 +2,7 @@
 import { ccc } from '@ckb-ccc/connector-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Leaderboard, Stats } from './Board';
+import { Feedback } from './Feedback';
 import { EXPLORER, FAUCET, ckb, copyText } from './lib';
 import { Play } from './Play';
 import { Session } from './Session';
@@ -12,7 +13,7 @@ const client = new ccc.ClientPublicTestnet();
 // Local self-testing only: a throwaway testnet key, never bundled outside `next dev`.
 const DEV_KEY = process.env.NODE_ENV === 'development' ? process.env.NEXT_PUBLIC_DEV_PRIVATE_KEY : undefined;
 
-type Tab = 'play' | 'single' | 'verify' | 'leaderboard' | 'stats';
+type Tab = 'play' | 'single' | 'verify' | 'leaderboard' | 'stats' | 'feedback';
 // `single` (one on-chain bet per game) still works at #single, but is left out of the menu:
 // sessions are the way to play, and single games tie up far more operator capacity.
 const TABS: { id: Tab; label: string; hidden?: boolean }[] = [
@@ -20,6 +21,7 @@ const TABS: { id: Tab; label: string; hidden?: boolean }[] = [
   { id: 'leaderboard', label: 'Leaderboard' },
   { id: 'stats', label: 'Stats' },
   { id: 'verify', label: 'Verify' },
+  { id: 'feedback', label: 'Feedback' },
   { id: 'single', label: 'Single game', hidden: true },
 ];
 
@@ -115,6 +117,7 @@ function Shell() {
         {tab === 'verify' && <Verify />}
         {tab === 'leaderboard' && <Leaderboard />}
         {tab === 'stats' && <Stats />}
+        {tab === 'feedback' && <Feedback address={address} />}
       </main>
       <footer className="foot note">
         CKB testnet only, tokens have no value.{' '}

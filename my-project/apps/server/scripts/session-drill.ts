@@ -39,6 +39,7 @@ const KEYS = path.resolve(import.meta.dirname, '../../../.e2e-keys.json');
 const OUT_DIR = path.resolve(import.meta.dirname, '../../../e2e-results');
 const CKB = P.SHANNONS_PER_CKB;
 const DEPOSIT = 150n * CKB;
+const MAX_BET = 5n * CKB;
 
 const client = new ccc.ClientPublicTestnet(config.rpcUrl ? { url: config.rpcUrl } : undefined);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -90,7 +91,7 @@ async function serverUp(): Promise<boolean> {
 async function round(sp: SessionPlayer, rec: SessionRecord, m: number, target: number, bank = true): Promise<'won' | 'lost' | 'live'> {
   const st = SessionPlayer.state(rec);
   let stake = maxStakeFor(st, m);
-  if (stake > 10n * CKB) stake = 10n * CKB;
+  if (stake > MAX_BET) stake = MAX_BET;
   await sp.startRound(rec, m, stake);
   for (let t = 0, k = 0; t < 9 && k < target; t++) {
     if ((await sp.reveal(rec, t)) === 'mine') return 'lost';
@@ -158,7 +159,7 @@ async function main() {
   let rec: SessionRecord | undefined;
   for (let attempt = 0; !rec; attempt++) {
     try {
-      rec = await sp.open(DEPOSIT, 10n * CKB);
+      rec = await sp.open(DEPOSIT, MAX_BET);
     } catch (e) {
       // every house cell backs another session; wait for one to free up
       if (!/ 503 /.test(String(e)) || attempt >= 20) throw e;

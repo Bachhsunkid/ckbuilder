@@ -4,6 +4,7 @@ import rateLimit from '@fastify/rate-limit';
 import { toJson } from '@ckb-mines/chain';
 import { ApiError, Game } from './bets';
 import { config } from './config';
+import { saveFeedback } from './feedback';
 import { HouseBusyError } from './house';
 import { Sessions } from './sessions';
 import { Stats } from './stats';
@@ -60,5 +61,6 @@ export async function buildApp(game: Game, sessions: Sessions, stats = new Stats
   app.post<Id>('/api/sessions/:id/ack', async (req) => sessions.ack(req.params.id, body(req)));
   app.post<Id>('/api/sessions/:id/withdraw', async (req) => sessions.withdraw(req.params.id, body(req)));
   app.post<Id>('/api/sessions/:id/name', async (req) => sessions.setName(req.params.id, body(req)));
+  app.post('/api/feedback', { config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } }, async (req) => saveFeedback(body(req)));
   return app;
 }

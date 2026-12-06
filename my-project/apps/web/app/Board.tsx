@@ -54,7 +54,7 @@ function useApi<T>(path: string, refreshMs = 30_000): { data?: T; error?: string
 const x100 = (v: number) => `${(v / 100).toFixed(2)}×`;
 const shortAddr = (a: string) => `${a.slice(0, 10)}…${a.slice(-6)}`;
 
-function Paper({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+export function Paper({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
   return (
     <div style={{ maxWidth: 880 }}>
       <div className="paper-top" />

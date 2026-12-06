@@ -124,6 +124,9 @@ main { padding-top: 28px; }
 .name-form { display: flex; gap: 8px; margin-top: 10px; }
 .name-form input { flex: 1 1 auto; min-width: 0; min-height: 44px; padding: 0 10px; font-size: 15px; border: 2px solid var(--ink); border-radius: 0; background: var(--paper); }
 .name-form .btn { width: auto; flex: 0 0 auto; min-height: 44px; }
+.feedback-form { display: flex; flex-direction: column; gap: 10px; max-width: 560px; padding-bottom: 14px; }
+.feedback-form label { font-size: 16px; font-weight: 700; }
+.feedback-form textarea, .feedback-form input { font: inherit; font-size: 16px; padding: 10px; border: 2px solid var(--ink); border-radius: 0; background: var(--paper); min-height: 44px; }
 
 @media (prefers-reduced-motion: reduce) {
   .stamp, .log li, .swap, .page { animation: none; }

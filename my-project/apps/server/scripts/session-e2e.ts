@@ -28,7 +28,7 @@ const ROUNDS = Number(arg('rounds', '5'));
 const ALONE_SHARE = Number(arg('alone-share', '0.25'));
 const API = arg('api', `http://127.0.0.1:${config.port}`);
 const DEPOSIT = ccc.fixedPointFrom(arg('deposit', '150'));
-const MAX_BET = ccc.fixedPointFrom(arg('max-bet', '10'));
+const MAX_BET = ccc.fixedPointFrom(arg('max-bet', '5'));
 const FUND = ccc.fixedPointFrom(arg('fund', '450'));
 const KEYS = path.resolve(import.meta.dirname, '../../../.e2e-keys.json');
 const OUT_DIR = path.resolve(import.meta.dirname, '../../../e2e-results');
@@ -84,6 +84,9 @@ interface Result {
   reason?: string;
   seconds: number;
   roundMs: number[];
+  /** coop only: the withdraw request, and from the request until the player sees the payout committed */
+  withdrawMs?: number;
+  payoutMs?: number;
   closeTx?: string;
 }
 
@@ -91,15 +94,15 @@ interface Result {
 async function playRound(sp: SessionPlayer, rec: SessionRecord, bal: bigint, res: Result, stopAfterSafe?: number): Promise<{ bal: bigint; live: boolean }> {
   const state = SessionPlayer.state(rec);
   // after the player wins, the operator deposit covers less: only offer difficulties it still covers
-  const feasible = [2, 3, 4].filter((x) => maxStakeFor(state, x) >= 10n * CKB);
+  const feasible = [2, 3, 4].filter((x) => maxStakeFor(state, x, MAX_BET) >= CKB);
   if (!feasible.length) throw new Error(`no difficulty fits: balance ${state.p}, operator ${state.h}`);
   const m = feasible[rnd(feasible.length)];
-  const cap = maxStakeFor(state, m);
-  let stake = 10n * CKB + BigInt(rnd(6)) * CKB;
+  const cap = maxStakeFor(state, m, MAX_BET);
+  let stake = BigInt(1 + rnd(Number(MAX_BET / CKB))) * CKB;
   if (stake > cap) stake = cap;
   // keep the rest payable: either all in or at least 61 CKB left
   if (state.p - stake !== 0n && state.p - stake < P.MIN_CELL) stake = state.p;
-  if (stake > cap || stake < 10n * CKB) throw new Error(`cannot place a round: balance ${state.p}, cap ${cap}`);
+  if (stake > cap || stake < CKB) throw new Error(`cannot place a round: balance ${state.p}, cap ${cap}`);
   const t0 = Date.now();
   await sp.startRound(rec, m, stake);
   const target = stopAfterSafe ?? 1 + rnd(3);
@@ -127,7 +130,7 @@ async function playRound(sp: SessionPlayer, rec: SessionRecord, bal: bigint, res
   return { bal: bal - stake + paid, live: false };
 }
 
-async function untilClosed(sp: SessionPlayer, rec: SessionRecord, timeoutMs: number) {
+async function untilClosed(sp: SessionPlayer, rec: SessionRecord, timeoutMs: number, pollMs = 10_000) {
   const end = Date.now() + timeoutMs;
   let last = '';
   for (;;) {
@@ -137,7 +140,7 @@ async function untilClosed(sp: SessionPlayer, rec: SessionRecord, timeoutMs: num
     last = tag;
     if (d.phase === 'closed') return d;
     if (Date.now() > end) throw new Error(`timeout: session still ${tag}`);
-    await sleep(10_000);
+    await sleep(pollMs);
   }
 }
 
@@ -158,6 +161,7 @@ async function runSession(sp: SessionPlayer, player: number, session: number, mo
     res.id = rec.id;
     log(`p${player} s${session} open ${rec.id.slice(0, 8)} ${mode}`);
     let bal = DEPOSIT;
+    let tw = 0;
     for (let i = 0; i < ROUNDS; i++) bal = (await playRound(sp, rec, bal, res)).bal;
     if (mode === 'alone') {
       // keep a round open with receipts in hand and walk away from the operator
@@ -168,13 +172,16 @@ async function runSession(sp: SessionPlayer, player: number, session: number, mo
       }
       await sp.closeAlone(rec);
     } else {
+      tw = Date.now();
       await sp.withdraw(rec);
+      res.withdrawMs = Date.now() - tw;
     }
     if (SessionPlayer.balance(rec) !== bal && mode === 'coop') throw new Error(`SDK balance ${SessionPlayer.balance(rec)} != ours ${bal}`);
     const expected = bal < P.MIN_CELL ? 0n : bal;
     res.expected = expected.toString();
-    const done = await untilClosed(sp, rec, mode === 'alone' ? Number(dChallenge) * 4000 + 900_000 : 600_000);
+    const done = await untilClosed(sp, rec, mode === 'alone' ? Number(dChallenge) * 4000 + 900_000 : 600_000, mode === 'alone' ? 10_000 : 2000);
     if (done.phase !== 'closed') throw new Error('not closed');
+    if (mode === 'coop') res.payoutMs = Date.now() - tw;
     res.received = done.paid.toString();
     res.closeTx = done.txHash;
     // the server must agree
@@ -231,6 +238,8 @@ async function main() {
     roundMsMedian: rounds[Math.floor(rounds.length / 2)] ?? null,
     roundMsP95: rounds[Math.floor(rounds.length * 0.95)] ?? null,
     dChallenge: dChallenge.toString(),
+    withdrawMs: results.flatMap((r) => (r.withdrawMs === undefined ? [] : [r.withdrawMs])),
+    payoutMs: results.flatMap((r) => (r.payoutMs === undefined ? [] : [r.payoutMs])),
   };
   fs.mkdirSync(OUT_DIR, { recursive: true });
   const file = path.join(OUT_DIR, `session-${summary.at.replace(/[:.]/g, '-')}.json`);

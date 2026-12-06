@@ -26,7 +26,7 @@ CKB Mines is a 3×3 mines game on the CKB **testnet**. The CKB you play with is 
 
 ## 4. Withdraw
 
-- Press **Withdraw** any time between rounds. Your balance comes back to your wallet in one transaction, with no wallet popup.
+- Press **Withdraw** any time between rounds. Your balance comes back to your wallet in one transaction, with no wallet popup. It lands in the next block, usually 30 to 60 seconds; the panel links the payout transaction while you wait.
 - If you stop playing, the operator closes the session for you after 15 minutes of inactivity and pays your balance.
 - If the operator stops answering, the page offers **Close alone**: it posts your latest signed state on chain and collects after the challenge window (1 hour in this playtest).
 
@@ -37,4 +37,4 @@ CKB Mines is a 3×3 mines game on the CKB **testnet**. The CKB you play with is 
 - **Leaderboard name:** open **Leaderboard name** in the session panel and save a name (3–20 letters, digits, `_` or `-`). It replaces your address on the leaderboard. Your session key signs it, so there is no wallet popup.
 - A round never leaves your balance between 0 and the smallest cell your wallet can receive (61 CKB, or 63 CKB for JoyID), so every balance can be paid out.
 - If all tables are taken, try again in a minute: each session reserves operator capacity.
-- Found a bug or something confusing? Please report it with the session number (shown as "No. xxxxxxxx").
+- Found a bug or something confusing? Tell me in the **Feedback** tab (https://ckb-mines.vercel.app/#feedback). No account needed; if a wallet is connected, its address is attached so I can find your sessions.

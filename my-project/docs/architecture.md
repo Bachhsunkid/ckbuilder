@@ -48,7 +48,7 @@ flowchart TB
   ckb[[CKB testnet RPC]]
 
   subgraph system [CKB Mines]
-    web[Web app<br/><i>Next.js 16, React 19, CCC connector</i><br/>Play, Leaderboard, Stats, Verify]
+    web[Web app<br/><i>Next.js 16, React 19, CCC connector</i><br/>Play, Leaderboard, Stats, Verify, Feedback]
     store[(Browser storage<br/><i>localStorage</i><br/>session key, signed states, receipts)]
     api[Game server<br/><i>Node, Fastify 5, CCC</i><br/>seals boards, co-signs states,<br/>watches and defends sessions]
     db[(Database<br/><i>PostgreSQL</i><br/>sessions, rounds, reveals,<br/>house cell reservations)]
@@ -96,6 +96,7 @@ flowchart TB
     sessions[Sessions<br/><code>sessions.ts</code><br/>create, open, rounds, ack, withdraw, name]
     game[Game<br/><code>bets.ts</code><br/>single on-chain bets]
     stats[Stats<br/><code>stats.ts</code><br/>summary, leaderboard, 15 s cache]
+    feedback[Feedback<br/><code>feedback.ts</code><br/>store playtest feedback]
     house[House<br/><code>house.ts</code><br/>operator wallet, cell reservation]
     sw[SessionWatcher<br/><code>session-watcher.ts</code><br/>expire, confirm, idle close,<br/>answer stale close, settle]
     bw[Watcher<br/><code>watcher.ts</code><br/>single bets: loss, forfeit]
@@ -103,8 +104,8 @@ flowchart TB
     chain[[packages/chain<br/>tx builders, state signing]]
   end
 
-  web -- "/api/sessions/*, /api/config,<br/>/api/stats, /api/leaderboard" --> http
-  http --> sessions & game & stats
+  web -- "/api/sessions/*, /api/config,<br/>/api/stats, /api/leaderboard, /api/feedback" --> http
+  http --> sessions & game & stats & feedback
   sessions --> house
   game --> house
   stats --> house
@@ -125,6 +126,7 @@ Every component reads and writes PostgreSQL through `db.ts`; those edges are lef
 | House | Picks the smallest free house cell that is large enough, or merges several, and reserves each in `house_reservations` (insert-or-skip), so two sessions never spend the same cell |
 | SessionWatcher | Ticks every `WATCH_INTERVAL_MS` (4 s). Expires `committed` sessions after `SESSION_COMMIT_TIMEOUT` (900 s), confirms deposits, closes idle sessions after `SESSION_IDLE`, answers a stale `CLOSE` with a newer state, posts the loss proof, settles after `D_CHALLENGE` |
 | Stats | Reads settled rounds only; the chain holds the deposits and payouts behind them |
+| Feedback | `POST /api/feedback`: message (5–2,000 chars), optional contact and wallet address, into the `feedback` table. 5 per 10 min per IP. Read by the operator in the database console; nothing is shown back on the site |
 | Watcher, Game | The single-game paths A–D from SPEC 7.3. Still served at `#single`, hidden from the menu. |
 
 `main.ts` wires them up, starts both watchers and, on Render, pings its own `/api/health` every 10 minutes so the free instance rarely sleeps.
@@ -142,18 +144,20 @@ flowchart TB
     shell[MinesApp<br/><code>MinesApp.tsx</code><br/>CCC provider, wallet menu, hash tabs]
     session[Session<br/><code>Session.tsx</code><br/>setup, opening steps, board,<br/>bank, withdraw, close alone]
     board[Leaderboard, Stats<br/><code>Board.tsx</code>]
+    fb[Feedback<br/><code>Feedback.tsx</code>]
     verify[Verify, SessionVerify<br/><code>Verify.tsx</code>, <code>SessionVerify.tsx</code>]
     play[Play<br/><code>Play.tsx</code><br/>single game, #single]
     lib[lib<br/><code>lib.ts</code><br/>API base, config, saved sessions,<br/>friendly errors]
     sdk[[SessionPlayer, MinesPlayer<br/>packages/chain]]
   end
 
-  shell --> session & board & verify & play
+  shell --> session & board & verify & play & fb
   session --> sdk
   play --> sdk
   session & board & verify --> lib
   sdk -- "fetch /api/*" --> api
   board -- "fetch /api/stats, /api/leaderboard" --> api
+  fb -- "POST /api/feedback" --> api
   sdk -- "deposit" --> wallet
   sdk -- "close alone" --> ckb
   lib --> store
