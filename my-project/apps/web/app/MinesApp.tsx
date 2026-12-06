@@ -3,6 +3,8 @@ import { ccc } from '@ckb-ccc/connector-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Leaderboard, Stats } from './Board';
 import { Feedback } from './Feedback';
+import { HousePool } from './HousePool';
+import { HowToPlay } from './HowToPlay';
 import { EXPLORER, FAUCET, ckb, copyText } from './lib';
 import { Play } from './Play';
 import { Session } from './Session';
@@ -13,14 +15,15 @@ const client = new ccc.ClientPublicTestnet();
 // Local self-testing only: a throwaway testnet key, never bundled outside `next dev`.
 const DEV_KEY = process.env.NODE_ENV === 'development' ? process.env.NEXT_PUBLIC_DEV_PRIVATE_KEY : undefined;
 
-type Tab = 'play' | 'single' | 'verify' | 'leaderboard' | 'stats' | 'feedback';
+type Tab = 'play' | 'single' | 'verify' | 'leaderboard' | 'stats' | 'pool' | 'feedback';
 // `single` (one on-chain bet per game) still works at #single, but is left out of the menu:
 // sessions are the way to play, and single games tie up far more operator capacity.
-const TABS: { id: Tab; label: string; hidden?: boolean }[] = [
+const TABS: { id: Tab; label: string; hidden?: boolean; soon?: boolean }[] = [
   { id: 'play', label: 'Play' },
   { id: 'leaderboard', label: 'Leaderboard' },
   { id: 'stats', label: 'Stats' },
   { id: 'verify', label: 'Verify' },
+  { id: 'pool', label: 'House pool', soon: true },
   { id: 'feedback', label: 'Feedback' },
   { id: 'single', label: 'Single game', hidden: true },
 ];
@@ -54,6 +57,7 @@ function Shell() {
   const devSigner = useMemo(() => (DEV_KEY ? new ccc.SignerCkbPrivateKey(client, DEV_KEY) : undefined), []);
   const signer = useDev ? devSigner : walletSigner;
   const [tab, setTab] = useHashTab();
+  const [help, setHelp] = useState(false);
   const [address, setAddress] = useState<string>();
   const [balance, setBalance] = useState<bigint>();
 
@@ -88,8 +92,12 @@ function Shell() {
           {TABS.filter((t) => !t.hidden || t.id === tab).map((t) => (
             <button key={t.id} className="tab" aria-current={tab === t.id ? 'page' : undefined} onClick={() => setTab(t.id)}>
               {t.label}
+              {t.soon && <span className="soon">soon</span>}
             </button>
           ))}
+          <button className="tab" onClick={() => setHelp(true)}>
+            How to play
+          </button>
         </nav>
         {signer ? (
           <WalletMenu
@@ -117,19 +125,21 @@ function Shell() {
         {tab === 'verify' && <Verify />}
         {tab === 'leaderboard' && <Leaderboard />}
         {tab === 'stats' && <Stats />}
+        {tab === 'pool' && <HousePool />}
         {tab === 'feedback' && <Feedback address={address} />}
       </main>
       <footer className="foot note">
         CKB testnet only, tokens have no value.{' '}
-        <a href="https://github.com/Bachhsunkid/ckbuilder/blob/main/my-project/docs/PLAY.md" target="_blank" rel="noreferrer">
+        <button className="linkish" onClick={() => setHelp(true)}>
           How to play
-        </a>
+        </button>
         {' · '}Open source:{' '}
         <a href="https://github.com/Bachhsunkid/ckbuilder/tree/main/my-project" target="_blank" rel="noreferrer">
           code and protocol
         </a>
         .
       </footer>
+      <HowToPlay open={help} onClose={() => setHelp(false)} />
     </div>
   );
 }
