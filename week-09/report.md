@@ -2,7 +2,7 @@
 
 **Name:** Trinh Bach · **Track:** CKBuilders
 **Focus:** Build on CKB Campaign #8 (Fiber pay-to-unlock, Basic and Advanced quests), then CKB Mines ready for a public testnet playtest
-**Time spent:** [fill in]h
+**Time spent:** ~12h
 
 ## TL;DR
 

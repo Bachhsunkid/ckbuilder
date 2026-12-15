@@ -2,7 +2,7 @@
 
 **Name:** Trinh Bach · **Track:** CKBuilders
 **Focus:** CKB Mines public testnet playtest: JoyID end to end, merge and deploy, then fixes from my own play-through
-**Time spent:** [fill in]h
+**Time spent:** ~10h
 
 ## TL;DR
 
@@ -91,4 +91,4 @@ flowchart LR
 
 1. **Merge and deploy the fix.** Branch `playtest-feedback` needs a PR and a merge into `main`, then a Render **Manual Deploy**. The database migration is additive and runs when the server starts.
 2. **Rescue the stuck JoyID session** (cell `0x7664e69f…00a9`, 1,550 CKB). After the deploy, open the site in the browser that played it and press **Retry withdraw**. The player gets 63 CKB and the operator the rest.
-3. **Neon / DevRel review of the SPEC:** status unknown. [fill in]
+3. **Neon / DevRel review of the SPEC:** not contacted yet.

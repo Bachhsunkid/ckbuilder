@@ -2,7 +2,7 @@
 
 **Name:** Trinh Bach · **Track:** CKBuilders
 **Focus:** Choose the application idea (CKB Mines), write the SPEC, and test the idea with a clickable prototype
-**Time spent:** [fill in]h
+**Time spent:** ~9h
 
 ## TL;DR
 

@@ -2,7 +2,7 @@
 
 **Name:** Trinh Bach · **Track:** CKBuilders
 **Focus:** Build CKB Mines on testnet: the single-game protocol (paths A–D), then multi-round sessions as a state channel on one cell
-**Time spent:** [fill in]h
+**Time spent:** ~12h
 
 ## TL;DR
 
@@ -116,7 +116,7 @@ stateDiagram-v2
 
 ## 4. Blockers / questions
 
-1. **Neon and DevRel review of the SPEC: [status unknown, fill in].** Sessions change the pitch. The CKB-specific part is now a two-party state channel on one cell with a `since` challenge window, which is stronger than the escrow alone. I would like their view on it before the Spark draft.
+1. **Neon and DevRel review of the SPEC: not contacted yet.** Sessions change the pitch. The CKB-specific part is now a two-party state channel on one cell with a `since` challenge window, which is stronger than the escrow alone. I would like their view on it before the Spark draft.
 2. **JoyID co-signing is untested.** All runs used private-key signers. Sessions need one wallet signature per deposit and per withdraw, but closing alone also signs states with a session key held in the browser. I need to check that JoyID can sign the deposit and the coop withdraw that CCC builds.
 3. **Cycle headroom is about 7M** with the JS-source session lock. Any new rule means re-measuring, or redeploying as bytecode for about 37k CKB of testnet funds.
 4. **Not covered yet:** the production 24 h challenge window, more than 3 concurrent players, and the two drills above. The plan for the next 3 weeks is in [PLAN](../my-project/PLAN.md) section 2.
